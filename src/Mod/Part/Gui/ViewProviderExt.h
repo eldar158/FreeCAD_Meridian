@@ -236,8 +236,16 @@ protected:
     bool VisualTouched;
     bool NormalsFromUV;
     bool faceHighlightActive = false;
+    /// False when the view displays its children instead of its own shape.
+    bool drawsOwnMesh = true;
 
 private:
+    mutable bool buildingMesh = false;
+    mutable bool meshValid = false;
+    bool shouldUpdateVisual() const;
+    void deferVisualUpdate();
+    bool ensureSelectionGeometry() const;
+    bool updateGeometry(const TopoDS_Shape& shape) const;
     Gui::ViewProviderFaceTexture texture;
     // settings stuff
     int forceUpdateCount;
@@ -251,8 +259,8 @@ private:
     // function is asynchronous
     App::PropertyColorList _diffuseColor;
 
-    // shape that was last rendered so if it does not change we don't re-render it without need
-    TopoDS_Shape lastRenderedShape;
+    // A valid cache can hold a null shape after clearing the mesh.
+    mutable TopoDS_Shape lastRenderedShape;
 };
 
 }  // namespace PartGui

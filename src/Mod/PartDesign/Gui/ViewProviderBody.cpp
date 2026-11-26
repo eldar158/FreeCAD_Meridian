@@ -79,6 +79,7 @@ ViewProviderBody::ViewProviderBody()
 {
     ADD_PROPERTY(DisplayModeBody, ((long)0));
     DisplayModeBody.setEnums(BodyModeEnum);
+    drawsOwnMesh = false;
 
     sPixmap = "PartDesign_Body.svg";
 
@@ -168,7 +169,7 @@ void ViewProviderBody::setDisplayMode(const char* ModeName)
     // in going into "tip" mode. When through is chosen the child features are displayed, and all
     // we need to ensure is that the display mode change is propagated to them from within the
     // onChanged() method.
-    if (DisplayModeBody.getValue() == 1) {
+    if (drawsOwnMesh) {
         PartGui::ViewProviderPartExt::setDisplayMode(ModeName);
     }
 }
@@ -180,7 +181,7 @@ void ViewProviderBody::setOverrideMode(const std::string& mode)
     //(as this would result in "tip" mode), it is enough when the children are set to the correct
     // override mode.
 
-    if (DisplayModeBody.getValue() != 0) {
+    if (drawsOwnMesh) {
         Gui::ViewProvider::setOverrideMode(mode);
     }
     else {
@@ -356,9 +357,11 @@ void ViewProviderBody::onChanged(const App::Property* prop)
 {
 
     if (prop == &DisplayModeBody) {
+        // Through displays the child features, Tip displays the Body's own mesh.
+        drawsOwnMesh = DisplayModeBody.getValue() == 1;
         auto body = getObject<PartDesign::Body>();
 
-        if (DisplayModeBody.getValue() == 0) {
+        if (!drawsOwnMesh) {
             // if we are in an override mode we need to make sure to come out, because
             // otherwise the maskmode is blocked and won't go into "through"
             if (getOverrideMode() != "As Is") {
@@ -381,6 +384,11 @@ void ViewProviderBody::onChanged(const App::Property* prop)
             else {
                 Base::Console().message("Set override mode: {}\n", getOverrideMode());
                 setDisplayMaskMode(getOverrideMode().c_str());
+            }
+            // Refresh before Visibility.touch() can propagate the Body's appearance to its
+            // children. Even a hidden Tip needs current geometry for bounding-box queries.
+            if (VisualTouched) {
+                updateVisual();
             }
         }
 
