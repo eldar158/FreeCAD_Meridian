@@ -316,7 +316,7 @@ class DimensionView(W.QWidget):
             painter, key, (x, y), (bend, y), (endpoint - sign * 3, target), (endpoint, target)
         )
 
-    def entry_leader(self, painter, corners, extent):
+    def entry_leader(self, painter, corners, extent, slope):
         """Point to the outer edge of the slot, past either break line."""
         editor = self.controls["side_entry"]
         end = editor.x() - self.cx - 2
@@ -340,6 +340,9 @@ class DimensionView(W.QWidget):
         else:
             if y1 - y0 > 1:
                 t = clamp((height - y0) / (y1 - y0), 0.2, 0.8)
+                # Keep the entry marker clear of the roof's horizontal leader.
+                if slope and abs(y0 + t * (y1 - y0) - slope[1]) < 8:
+                    t = clamp((slope[1] + 9 - y0) / (y1 - y0), 0.1, 0.94)
             else:
                 t = 0.75 if x1 > x0 else 0.25
             x, y = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
@@ -533,6 +536,9 @@ class DimensionView(W.QWidget):
                 min(y for x, y in outline),
                 max(y for x, y in outline),
             )
+        slope = None
+        if "slope" in self.controls:
+            slope = screen((bore[0][0] + bore[-1][0]) / 2, (bore[0][1] + bore[-1][1]) / 2)
         for key in self.controls:
             if key in ("width", "height"):
                 continue
@@ -543,6 +549,7 @@ class DimensionView(W.QWidget):
                         painter,
                         (screen(*end[0]), screen(*end[-1])),
                         [oy + b * scale for a, b in rotated],
+                        slope,
                     )
                 continue
             if key == "chord" and not theta and "head_diameter" not in v and "sides" not in v:
@@ -553,7 +560,7 @@ class DimensionView(W.QWidget):
             elif key in ("lift", "chord"):
                 target = screen(0, max(y for x, y in bore))
             elif key == "slope":
-                target = screen((bore[0][0] + bore[-1][0]) / 2, (bore[0][1] + bore[-1][1]) / 2)
+                target = slope
             elif key == "angle":
                 # Rotation is about the bore axis, independent of the roof angle.
                 sign = -1 if self.controls[key].x() < self.cx else 1
