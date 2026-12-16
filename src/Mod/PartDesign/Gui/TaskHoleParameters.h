@@ -29,6 +29,8 @@
 
 
 class Ui_TaskHoleParameters;
+class QComboBox;
+class QLabel;
 
 namespace App
 {
@@ -38,6 +40,7 @@ class Property;
 namespace Gui
 {
 class LinearGizmo;
+class PrefQuantitySpinBox;
 class GizmoContainer;
 class ViewProvider;
 }  // namespace Gui
@@ -60,6 +63,7 @@ public:
     ~TaskHoleParameters() override;
 
     void apply() override;
+    Q_INVOKABLE void previewLibraryHole();
 
     bool getThreaded() const;
     long getThreadType() const;
@@ -155,6 +159,7 @@ private:
     void updateHoleCutLimits(PartDesign::Hole* hole);
     void updateHoleTypeCombo();
     void updateStartUI();
+    void updateSides();
     void updateStartReferenceName();
     void selectedStartReference(const Gui::SelectionChanges& msg);
     QString getStartReference() const;
@@ -165,6 +170,9 @@ private:
 
     std::unique_ptr<Observer> observer;
     QWidget* proxy;
+    QComboBox* sideType = nullptr;
+    QLabel* labelDepth2 = nullptr;
+    Gui::PrefQuantitySpinBox* depth2 = nullptr;
     std::unique_ptr<Ui_TaskHoleParameters> ui;
 
     std::unique_ptr<Gui::GizmoContainer> gizmoContainer;

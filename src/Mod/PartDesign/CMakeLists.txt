@@ -103,7 +103,18 @@ set(PartDesign_WizardShaft
     WizardShaft/SegmentFunction.py
 )
 
+set(HoleShapeScripts
+    HoleShapes/__init__.py
+    HoleShapes/ceiling.py
+    HoleShapes/diagram.py
+    HoleShapes/hole_specs.py
+    HoleShapes/print_holes.py
+    HoleShapes/panel.py
+    HoleShapes/shapes/meridian.json
+)
+
 add_custom_target(PartDesignScripts ALL SOURCES
+    ${HoleShapeScripts}
     ${PartDesign_Scripts}
     ${PartDesign_OtherScripts}
     ${PartDesign_TestScripts}
@@ -115,6 +126,7 @@ add_custom_target(PartDesignScripts ALL SOURCES
 fc_target_copy_resource(PartDesignScripts
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_BINARY_DIR}/Mod/PartDesign
+    ${HoleShapeScripts}
     ${PartDesign_Scripts}
     ${PartDesign_OtherScripts}
     ${PartDesign_TestScripts}
@@ -122,6 +134,9 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
+
+install(DIRECTORY HoleShapes DESTINATION Mod/PartDesign
+        FILES_MATCHING PATTERN "*.py" PATTERN "*.json" PATTERN "__pycache__" EXCLUDE)
 
 INSTALL(
     FILES

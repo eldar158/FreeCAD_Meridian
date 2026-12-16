@@ -31,6 +31,10 @@
 
 #include <Base/Console.h>
 #include <Base/Converter.h>
+#include <Base/Interpreter.h>
+#include <Base/Sequencer.h>
+#include <Gui/PythonWrapper.h>
+#include <QVBoxLayout>
 #include <Base/Tools.h>
 #include <App/Document.h>
 #include <Gui/Application.h>
@@ -201,6 +205,39 @@ TaskHoleParameters::TaskHoleParameters(ViewProviderHole* HoleView, QWidget* pare
     ui->StartOffset->setValue(pcHole->StartOffset.getValue());
     ui->StartOffset->bind(pcHole->StartOffset);
     ui->StartOffset->setToolTip(tr("Offset from the profile or selected start reference"));
+    sideType = new QComboBox(proxy);
+    sideType->setObjectName(QStringLiteral("SideType"));
+    sideType->addItems({tr("One side"), tr("Two sides"), tr("Symmetric")});
+    sideType->setToolTip(tr("Only the main hole extends behind the start plane. "
+                            "Symmetric splits the total depth equally between both sides."));
+    sideType->setCurrentIndex(pcHole->SideType.getValue());
+    const int sideRow = ui->TopLayout->rowCount();
+    ui->TopLayout->addWidget(new QLabel(tr("Side type"), proxy), sideRow, 0);
+    ui->TopLayout->addWidget(sideType, sideRow, 1);
+
+    labelDepth2 = new QLabel(tr("Side 2 depth"), proxy);
+    labelDepth2->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    depth2 = new Gui::PrefQuantitySpinBox(proxy);
+    depth2->setObjectName(QStringLiteral("Depth2"));
+    depth2->setUnit(Base::Unit::Length);
+    depth2->setKeyboardTracking(false);
+    depth2->setValue(pcHole->Depth2.getValue());
+    depth2->bind(pcHole->Depth2);
+    ui->verticalLayout_10->insertWidget(0, labelDepth2);
+    ui->verticalLayout_10->insertWidget(1, depth2);
+    updateSides();
+    connect(sideType, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (auto* hole = getObject<PartDesign::Hole>()) {
+            hole->SideType.setValue(index);
+            previewLibraryHole();
+        }
+    });
+    connect(depth2, qOverload<double>(&Gui::QuantitySpinBox::valueChanged), this, [this](double value) {
+        if (auto* hole = getObject<PartDesign::Hole>()) {
+            hole->Depth2.setValue(value);
+            previewLibraryHole();
+        }
+    });
     updateStartReferenceName();
     updateStartUI();
 
@@ -293,9 +330,74 @@ TaskHoleParameters::TaskHoleParameters(ViewProviderHole* HoleView, QWidget* pare
 
     ui->CustomThreadClearance->setMinimum(pcHole->CustomThreadClearance.getMinimum());
     ui->CustomThreadClearance->setMaximum(pcHole->CustomThreadClearance.getMaximum());
+
+    // Keep the native placement controls for both the drill and the library.
+    auto* standard = new QWidget(proxy);
+    standard->setObjectName(QStringLiteral("StandardHoleControls"));
+    auto* controls = new QVBoxLayout(standard);
+    controls->setContentsMargins(0, 0, 0, 0);
+    while (proxy->layout()->count() > 1) {
+        auto* item = proxy->layout()->takeAt(1);
+        if (auto* layout = item->layout()) {
+            controls->addLayout(layout);
+        }
+        else if (auto* widget = item->widget()) {
+            controls->addWidget(widget);
+            delete item;
+        }
+        else {
+            controls->addItem(item);
+        }
+    }
+    proxy->layout()->addWidget(standard);
+    Base::PyGILStateLocker lock;
+    try {
+        Gui::PythonWrapper wrapper;
+        wrapper.loadGuiModule();
+        wrapper.loadWidgetsModule();
+        auto* imported = PyImport_ImportModule("PartDesign.HoleShapes.panel");
+        if (!imported) {
+            throw Base::PyException();
+        }
+        auto module = Py::asObject(imported);
+        auto parentWidget = wrapper.fromQWidget(proxy);
+        auto task = wrapper.fromQWidget(this);
+        auto feature = Py::asObject(pcHole->getPyObject());
+        auto* result = PyObject_CallMethod(
+            module.ptr(), "install", "OOO", parentWidget.ptr(), feature.ptr(), task.ptr()
+        );
+        if (!result) {
+            throw Base::PyException();
+        }
+        Py_DECREF(result);
+    }
+    catch (const Base::Exception& e) {
+        e.reportException();
+    }
+    catch (const Py::Exception&) {
+        Base::PyException().reportException();
+    }
 }
 
 TaskHoleParameters::~TaskHoleParameters() = default;
+
+void TaskHoleParameters::updateSides()
+{
+    const bool two = sideType->currentIndex() == 1;
+    const bool symmetric = sideType->currentIndex() == 2;
+    labelDepth2->setVisible(two);
+    depth2->setVisible(two);
+    depth2->setEnabled(two);
+    ui->labelDepth->setText(two ? tr("Side 1 depth") : symmetric ? tr("Total depth") : tr("Depth"));
+}
+
+void TaskHoleParameters::previewLibraryHole()
+{
+    // A Boolean can pump and discard mouse events through the progress bar
+    // while Qt is still dispatching the combo popup's mouse release.
+    Base::EmptySequencer silentPreview;
+    recomputeFeature();
+}
 
 void TaskHoleParameters::modelThreadChanged()
 {
@@ -920,7 +1022,18 @@ void TaskHoleParameters::changedObject(const App::Document&, const App::Property
         widget->setDisabled(ro);
     };
 
-    if (&Prop == &hole->Operation) {
+    if (&Prop == &hole->SideType) {
+        updateComboBox(sideType, hole->SideType.getValue());
+        updateSides();
+        setGizmoPositions();
+    }
+    else if (&Prop == &hole->Depth2) {
+        updateSpinBox(depth2, hole->Depth2.getValue());
+    }
+    else if (&Prop == &hole->ShapeId) {
+        setGizmoPositions();
+    }
+    else if (&Prop == &hole->Operation) {
         updateComboBox(ui->comboOperation, hole->Operation.getValue());
     }
     else if (&Prop == &hole->Threaded || &Prop == &hole->CosmeticThread) {
@@ -1296,12 +1409,22 @@ void TaskHoleParameters::apply()
 {
     TaskSketchBasedParameters::apply();
     auto hole = getObject<PartDesign::Hole>();
+    {
+        Base::PyGILStateLocker lock;
+        auto recipe = Py::String(hole->ShapeId.getValue()).repr().as_std_string();
+        FCMD_OBJ_CMD(hole, "ShapeId = " << recipe);
+        FCMD_OBJ_CMD(hole, "Operation = " << hole->Operation.getValue());
+        FCMD_OBJ_CMD(hole, "SideType = " << hole->SideType.getValue());
+    }
 
     ui->Diameter->apply();
     ui->HoleCutDiameter->apply();
     ui->HoleCutDepth->apply();
     ui->HoleCutCountersinkAngle->apply();
     ui->Depth->apply();
+    if (hole->SideType.getValue() == 1) {
+        depth2->apply();
+    }
     ui->DrillPointAngle->apply();
     ui->TaperedAngle->apply();
     ui->StartOffset->apply();
@@ -1485,10 +1608,13 @@ void TaskHoleParameters::setGizmoPositions()
     startOffsetGizmo->setVisibility(hasStartOffset);
 
     holeDepthGizmo->Gizmo::setDraggerPlacement(
-        holePositions[0] - ui->HoleCutDepth->value().getValue() * dir,
+        sideType->currentIndex() == 2
+            ? holePositions[0] + dir * (ui->Depth->rawValue() * 0.5)
+            : holePositions[0] - ui->HoleCutDepth->value().getValue() * dir,
         -dir
     );
-    holeDepthGizmo->setVisibility(std::string(hole->DepthType.getValueAsString()) == "Dimension");
+    holeDepthGizmo->setVisibility(!*hole->ShapeId.getValue()
+                                 && std::string(hole->DepthType.getValueAsString()) == "Dimension");
 
     holeDepthGizmo->setDragLength(ui->Depth->rawValue());
 }

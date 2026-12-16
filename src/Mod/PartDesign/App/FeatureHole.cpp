@@ -55,6 +55,8 @@
 #include <App/DocumentObject.h>
 #include <App/ElementNamingUtils.h>
 #include <Base/Converter.h>
+#include <Base/Interpreter.h>
+#include <Mod/Part/App/TopoShapePy.h>
 #include <Base/Placement.h>
 #include <Base/Reader.h>
 #include <Base/Stream.h>
@@ -64,6 +66,7 @@
 #include <Mod/Part/App/TopoShapeOpCode.h>
 #include <Mod/Part/App/Tools.h>
 
+#include "FeatureExtrude.h"
 #include "FeatureHole.h"
 #include "nlohmann/json.hpp"
 
@@ -554,6 +557,17 @@ const App::PropertyQuantityConstraint::Constraints clearanceRange
 Hole::Hole()
 {
     defineSubtractive();
+    // Keep the first two persisted indices unchanged.
+    Operation.setEnums({"Subtraction", "Common", "Union", "Add and cut"});
+    Operation.setValue("Subtraction");
+    ADD_PROPERTY_TYPE(ShapeId, (""), "Shape library", App::Prop_None,
+                      "External shape library identifier");
+    ADD_PROPERTY_TYPE(CutTool, (TopoDS_Shape()), "Shape library", App::Prop_Hidden,
+                      "Second tool for combined patterns");
+    ADD_PROPERTY_TYPE(Depth2, (5.0), "Hole", App::Prop_None, "Depth opposite the main direction");
+    ADD_PROPERTY_TYPE(SideType, (0L), "Hole", App::Prop_None, "Directions of the main hole");
+    SideType.setEnums(FeatureExtrude::SideTypesEnums);
+    Depth2.setReadOnly(true);
 
     readCutDefinitions();
 
@@ -1008,25 +1022,31 @@ double Hole::getThreadPitch() const
     return threadDescription[threadType][threadSize].pitch;
 }
 
+double Hole::forwardDepth() const
+{
+    return std::strcmp(SideType.getValueAsString(), "Symmetric") == 0
+        ? Depth.getValue() * 0.5 : Depth.getValue();
+}
+
 void Hole::updateThreadDepthParam()
 {
     std::string ThreadMethod(ThreadDepthType.getValueAsString());
     std::string HoleDepth(DepthType.getValueAsString());
     if (HoleDepth == "Dimension") {
         if (ThreadMethod == "Hole Depth") {
-            ThreadDepth.setValue(Depth.getValue());
+            ThreadDepth.setValue(forwardDepth());
         }
         else if (ThreadMethod == "Dimension") {
             // the thread cannot be longer than the hole depth
-            if (ThreadDepth.getValue() > Depth.getValue()) {
-                ThreadDepth.setValue(Depth.getValue());
+            if (ThreadDepth.getValue() > forwardDepth()) {
+                ThreadDepth.setValue(forwardDepth());
             }
             else {
                 ThreadDepth.setValue(ThreadDepth.getValue());
             }
         }
         else if (ThreadMethod == "Tapped (DIN76)") {
-            ThreadDepth.setValue(Depth.getValue() - getThreadRunout());
+            ThreadDepth.setValue(forwardDepth() - getThreadRunout());
         }
         else {
             throw Base::RuntimeError("Unsupported thread depth type \n");
@@ -1587,6 +1607,12 @@ void Hole::onChanged(const App::Property* prop)
         }
         ProfileBased::onChanged(&HoleCutDepth);
     }
+    else if (prop == &SideType) {
+        Depth2.setReadOnly(std::strcmp(SideType.getValueAsString(), "Two sides") != 0);
+        if (!isRestoring() && Threaded.getValue()) {
+            updateThreadDepthParam();
+        }
+    }
     else if (prop == &DepthType) {
         std::string DepthMode(DepthType.getValueAsString());
         bool isNotDimension = (DepthMode != "Dimension");
@@ -1630,8 +1656,8 @@ void Hole::onChanged(const App::Property* prop)
     }
     else if (prop == &ThreadDepth) {
         // the thread depth cannot be greater than the hole depth
-        if (ThreadDepth.getValue() > Depth.getValue()) {
-            ThreadDepth.setValue(Depth.getValue());
+        if (ThreadDepth.getValue() > forwardDepth()) {
+            ThreadDepth.setValue(forwardDepth());
         }
     }
     else if (prop == &UseCustomThreadClearance) {
@@ -1715,6 +1741,16 @@ static void computeIntersection(gp_Pnt pa1, gp_Pnt pa2, gp_Pnt pb1, gp_Pnt pb2, 
 
 short Hole::mustExecute() const
 {
+    if (*ShapeId.getValue()) {
+        for (const auto& name : getDynamicPropertyNames()) {
+            if (name.starts_with("Library") && getPropertyByName(name.c_str())->isTouched()) {
+                return 1;
+            }
+        }
+    }
+    if (ShapeId.isTouched() || Operation.isTouched() || SideType.isTouched() || Depth2.isTouched()) {
+        return 1;
+    }
     if (ThreadType.isTouched() || Threaded.isTouched() || ThreadSize.isTouched()
         || ThreadClass.isTouched() || ThreadFit.isTouched() || Diameter.isTouched()
         || ThreadDirection.isTouched() || HoleCutType.isTouched() || HoleCutDiameter.isTouched()
@@ -1763,11 +1799,108 @@ void Hole::updateProps()
     onChanged(&StartType);
     onChanged(&StartOffset);
     onChanged(&StartReference);
+    onChanged(&SideType);
 }
 
 static gp_Pnt toPnt(gp_Vec dir)
 {
     return {dir.X(), dir.Y(), dir.Z()};
+}
+
+bool Hole::isCombined() const
+{
+    return Operation.getValue() == 3;
+}
+
+void Hole::getAddSubShape(Part::TopoShape& add, Part::TopoShape& cut)
+{
+    if (isCombined()) {
+        add = AddSubShape.getShape();
+        cut = CutTool.getShape();
+        return;
+    }
+    ProfileBased::getAddSubShape(add, cut);
+}
+
+App::DocumentObjectExecReturn* Hole::executeRecipe(
+    const Part::TopoShape& base,
+    const Part::TopoShape& profile,
+    const gp_Vec& normal
+)
+{
+    // Python builds only the local prototypes. Position, history, booleans and
+    // pattern tools stay in the native Hole execution path.
+    TopoDS_Shape prototypes[2];
+    {
+        Base::PyGILStateLocker lock;
+        auto* imported = PyImport_ImportModule("PartDesign.HoleShapes");
+        if (!imported) {
+            throw Base::PyException();
+        }
+        auto module = Py::asObject(imported);
+        auto feature = Py::asObject(getPyObject());
+        auto* result = PyObject_CallMethod(
+            module.ptr(), "prototypes", "Oddd", feature.ptr(),
+            normal.X(), normal.Y(), normal.Z()
+        );
+        if (!result) {
+            throw Base::PyException();
+        }
+        auto tools = Py::asObject(result);
+        if (!PyTuple_Check(result) || PyTuple_Size(result) != 2) {
+            throw Base::ValueError("Invalid Hole shape library result");
+        }
+        for (int i = 0; i < 2; ++i) {
+            auto* tool = PyTuple_GetItem(result, i);
+            if (tool != Py_None) {
+                if (!PyObject_TypeCheck(tool, &Part::TopoShapePy::Type)) {
+                    throw Base::TypeError("Invalid Hole shape library tool");
+                }
+                prototypes[i] = static_cast<Part::TopoShapePy*>(tool)->getTopoShapePtr()->getShape();
+            }
+        }
+    }
+
+    TopoShape result = base;
+    TopoShape placed[2];
+    for (int i = 0; i < 2; ++i) {
+        if (prototypes[i].IsNull()) {
+            continue;
+        }
+        std::vector<TopoShape> locations;
+        placed[i] = findHoles(locations, profile, prototypes[i]);
+        if (locations.empty()) {
+            throw Base::ValueError("Select sketch points, circles or arcs for the Hole");
+        }
+        const auto* op = i == 0 ? Part::OpCodes::Fuse
+            : isCombined() ? Part::OpCodes::Cut : getBooleanMaker();
+        // Intersect the support with the entire set, not each disjoint tool in turn.
+        if (i == 1 && !isCombined() && getBooleanOperation() == BooleanOperation::Common) {
+            TopoShape next = makeTopoShape(false);
+            next.makeElementBoolean(op, {result, placed[i]}, nullptr, FuzzyTolerance.getValue());
+            result = next;
+            continue;
+        }
+        // Sequential operations also handle overlapping bosses and cutters.
+        for (const auto& tool : locations) {
+            TopoShape next = makeTopoShape(false);
+            if (result.isNull() && i == 0) {
+                next = tool;
+            }
+            else {
+                next.makeElementBoolean(op, {result, tool}, nullptr, FuzzyTolerance.getValue());
+            }
+            result = next;
+        }
+    }
+    if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)
+        || !isSingleSolidRuleSatisfied(result.getShape())) {
+        throw Base::ValueError("Check the Hole direction, dimensions and contact with the body");
+    }
+    AddSubShape.setValue(placed[0].isNull() ? placed[1] : placed[0]);
+    CutTool.setValue(isCombined() ? placed[1] : Part::TopoShape());
+    Shape.setValue(refineShapeIfActive(result));
+    return App::DocumentObject::StdReturn;
 }
 
 App::DocumentObjectExecReturn* Hole::execute()
@@ -1780,7 +1913,7 @@ App::DocumentObjectExecReturn* Hole::execute()
     // Find the base shape
     TopoShape base;
     try {
-        base = getBaseTopoShape();
+        base = getBaseTopoShape(Operation.getValue() >= 2);
     }
     catch (const Base::Exception&) {
         std::string text(QT_TRANSLATE_NOOP(
@@ -1805,7 +1938,9 @@ App::DocumentObjectExecReturn* Hole::execute()
         this->positionByPrevious();
         TopLoc_Location invObjLoc = this->getLocation().Inverted();
 
-        base.move(invObjLoc);
+        if (!base.isNull()) {
+            base.move(invObjLoc);
+        }
         profileshape.move(invObjLoc);
 
         /* Build the prototype hole */
@@ -1836,8 +1971,15 @@ App::DocumentObjectExecReturn* Hole::execute()
                                                       );
         profileshape = moveProfileToStart(profileshape, holeDirection, startOffset, true);
 
+        if (*ShapeId.getValue() || Operation.getValue() >= 2) {
+            return executeRecipe(base, profileshape, zDir);
+        }
+        if (!CutTool.getShape().isNull()) {
+            CutTool.setValue(Part::TopoShape());
+        }
+
         if (method == "Dimension") {
-            length = Depth.getValue();
+            length = forwardDepth();
         }
         else if (method == "UpToFirst") {
             /* TODO */
@@ -1854,6 +1996,15 @@ App::DocumentObjectExecReturn* Hole::execute()
         if (length <= 0.0) {
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Hole error: Invalid hole depth")
+            );
+        }
+
+        const std::string sideType = SideType.getValueAsString();
+        const double back = sideType == "Symmetric" ? length
+            : sideType == "Two sides" ? Depth2.getValue() : 0.0;
+        if (sideType == "Two sides" && back <= Precision::Confusion()) {
+            return new App::DocumentObjectExecReturn(
+                QT_TRANSLATE_NOOP("Exception", "Side 2 depth must be positive")
             );
         }
 
@@ -1881,6 +2032,39 @@ App::DocumentObjectExecReturn* Hole::execute()
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Hole error: Invalid taper angle")
             );
+        }
+
+        // Start the revolved section at the opposite end. Only the main bore
+        // crosses the start plane. Its recess and any thread stay on side 1.
+        const std::string drillPoint = DrillPoint.getValueAsString();
+        if (back > 0.0) {
+            double end = back;
+            double tip = back;
+            if (drillPoint == "Angled") {
+                const double angle = Base::toRadians((180.0 - DrillPointAngle.getValue()) / 2.0);
+                const double rise = radius * tan(angle);
+                if (DrillForDepth.getValue()) {
+                    end = (back - rise) / (1.0 - tan(angle) / tan(TaperedAngleVal));
+                }
+                else {
+                    tip += rise;
+                }
+            }
+            const double endRadius = radius - end / tan(TaperedAngleVal);
+            if (!(end > Precision::Confusion() && endRadius > Precision::Confusion()
+                  && tip >= end && std::isfinite(endRadius))) {
+                return new App::DocumentObjectExecReturn(
+                    QT_TRANSLATE_NOOP("Exception", "Invalid side 2 depth, taper or drill point")
+                );
+            }
+            firstPoint = toPnt(tip * zDir);
+            lastPoint = toPnt(endRadius * xDir + end * zDir);
+            mkWire.Add(BRepBuilderAPI_MakeEdge(firstPoint, lastPoint));
+            if (isCountersink || isCounterbore || isCounterdrill || Tapered.getValue()) {
+                const gp_Pnt rim = toPnt(radius * xDir);
+                mkWire.Add(BRepBuilderAPI_MakeEdge(lastPoint, rim));
+                lastPoint = rim;
+            }
         }
 
         if (isCountersink || isCounterbore || isCounterdrill) {
@@ -1923,7 +2107,9 @@ App::DocumentObjectExecReturn* Hole::execute()
 
             // Top point
             gp_Pnt newPoint = toPnt(holeCutRadius * xDir);
-            mkWire.Add(BRepBuilderAPI_MakeEdge(lastPoint, newPoint));
+            if (!lastPoint.IsEqual(newPoint, Precision::Confusion())) {
+                mkWire.Add(BRepBuilderAPI_MakeEdge(lastPoint, newPoint));
+            }
             lastPoint = newPoint;
 
             // Bottom of counterbore
@@ -1954,14 +2140,13 @@ App::DocumentObjectExecReturn* Hole::execute()
             mkWire.Add(BRepBuilderAPI_MakeEdge(lastPoint, newPoint));
             lastPoint = newPoint;
         }
-        else {
+        else if (back == 0.0) {
             gp_Pnt newPoint = toPnt(radius * xDir);
             mkWire.Add(BRepBuilderAPI_MakeEdge(lastPoint, newPoint));
             lastPoint = newPoint;
             lengthCounter = 0.0;
         }
 
-        std::string drillPoint = DrillPoint.getValueAsString();
         double xPosDrill = 0.0;
         double zPosDrill = 0.0;
         if (drillPoint == "Flat") {
@@ -2432,7 +2617,7 @@ TopoDS_Shape Hole::makeThread(const gp_Vec& xDir, const gp_Vec& zDir, double len
     // create the helix path
     double threadDepth = ThreadDepth.getValue();
     double helixLength = threadDepth + Pitch / 2;
-    double holeDepth = Depth.getValue();
+    double holeDepth = length;
     std::string threadDepthMethod(ThreadDepthType.getValueAsString());
     std::string depthMethod(DepthType.getValueAsString());
     if (threadDepthMethod != "Dimension") {

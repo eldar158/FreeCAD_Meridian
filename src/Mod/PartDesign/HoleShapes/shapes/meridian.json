@@ -1,0 +1,85 @@
+[
+  {
+    "id": "ceiling",
+    "alias_of": "round",
+    "orientation": "ceiling",
+    "profile": "round",
+    "head": "counterbore",
+    "counterbore": "polygon",
+    "params": {
+      "diameter": 6.4,
+      "flats": 10.1,
+      "pocket": 6.8
+    }
+  },
+  {
+    "id": "wall",
+    "alias_of": "round",
+    "orientation": "wall",
+    "profile": "round",
+    "head": "counterbore",
+    "counterbore": "polygon",
+    "params": {
+      "flats": 7.3,
+      "pocket": 4.8
+    }
+  },
+  {
+    "id": "floor",
+    "alias_of": "round",
+    "orientation": "floor",
+    "profile": "round",
+    "head": "counterbore",
+    "counterbore": "polygon",
+    "params": {
+      "diameter": 6.4
+    }
+  },
+  {
+    "id": "flat",
+    "label": "Flat top",
+    "profile": "flat",
+    "head_defaults": {
+      "countersink": {"head_diameter": 8.4}
+    },
+    "legacy_heads": {
+      "flat_cb": {"head": "counterbore"},
+      "flat_round": {"head": "counterbore", "round_stem": true},
+      "flat_cs": {"head": "countersink"}
+    }
+  },
+  {
+    "id": "tear",
+    "label": "Pointed",
+    "profile": "tear",
+    "params": {
+      "slope": 30
+    },
+    "head_defaults": {
+      "counterbore": {"head_diameter": 7.6},
+      "countersink": {"head_diameter": 8.4}
+    },
+    "legacy_heads": {
+      "tear_cb": {"head": "counterbore"},
+      "tear_round": {"head": "counterbore", "round_stem": true},
+      "tear_cs": {"head": "countersink"}
+    }
+  },
+  {
+    "id": "chord",
+    "label": "Chord",
+    "profile": "chord",
+    "head_defaults": {
+      "counterbore": {"head_diameter": 11.4},
+      "countersink": {"head_diameter": 11.4}
+    },
+    "params": {
+      "diameter": 7.6
+    }
+  },
+  {
+    "id": "round",
+    "label": "Round",
+    "profile": "round"
+  }
+]

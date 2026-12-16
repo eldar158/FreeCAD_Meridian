@@ -143,6 +143,8 @@ public:
         const TopoDS_Shape& protohole
     ) const;
     std::vector<gp_Pnt> getHoleLocations() const;
+    void getAddSubShape(Part::TopoShape& add, Part::TopoShape& cut) override;
+    bool isCombined() const;
 
 protected:
     void onChanged(const App::Property* prop) override;
@@ -204,6 +206,21 @@ private:
     // Populated during findHoles() and consumed by
     // ViewProviderHole for cosmetic thread matching.
     mutable std::vector<gp_Pnt> _holeLocations;
+
+public:
+    // Empty for the standard drilled hole. Only the catalog ID is persisted alongside the instance dimensions.
+    App::PropertyString ShapeId;
+    Part::PropertyPartShape CutTool;
+    App::PropertyEnumeration SideType;
+    App::PropertyLength Depth2;
+
+private:
+    double forwardDepth() const;
+    App::DocumentObjectExecReturn* executeRecipe(
+        const Part::TopoShape& base,
+        const Part::TopoShape& profile,
+        const gp_Vec& normal
+    );
 
     /* Counter-xxx */
     // public:

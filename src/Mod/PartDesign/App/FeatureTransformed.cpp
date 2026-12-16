@@ -46,6 +46,7 @@
 #include "FeatureTransformed.h"
 #include "Body.h"
 #include "FeatureAddSub.h"
+#include "FeatureHole.h"
 #include "FeatureMultiTransform.h"
 #include "FeatureMirrored.h"
 #include "FeatureLinearPattern.h"
@@ -496,7 +497,12 @@ App::DocumentObjectExecReturn* Transformed::execute()
                         supportShape.makeElementCut({supportShape, delta});
                     }
                 }
-                else if (!before.isNull()) {
+                // Suppressing the original combined Hole must also put back
+                // material it removed from the support.
+                const auto* hole = freecad_cast<Hole*>(feature);
+                if ((feature->getAddSubType() == FeatureAddSub::Type::Subtractive
+                     || (hole && hole->isCombined())) && !before.isNull()) {
+                    delta = Part::TopoShape();
                     delta.makeElementCut({before, after});
                     if (!delta.isNull()) {
                         if (supportShape.isNull()) {
