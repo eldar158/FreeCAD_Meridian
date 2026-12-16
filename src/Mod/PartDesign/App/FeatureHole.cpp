@@ -56,7 +56,6 @@
 #include <App/ElementNamingUtils.h>
 #include <Base/Converter.h>
 #include <Base/Interpreter.h>
-#include <Mod/Part/App/TopoShapePy.h>
 #include <Base/Placement.h>
 #include <Base/Reader.h>
 #include <Base/Stream.h>
@@ -64,6 +63,7 @@
 #include <Mod/Part/App/FaceMakerCheese.h>
 #include <Mod/Part/App/TopoShapeMapper.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
+#include <Mod/Part/App/TopoShapePy.h>
 #include <Mod/Part/App/Tools.h>
 
 #include "FeatureExtrude.h"
@@ -560,10 +560,14 @@ Hole::Hole()
     // Keep the first two persisted indices unchanged.
     Operation.setEnums({"Subtraction", "Common", "Union", "Add and cut"});
     Operation.setValue("Subtraction");
-    ADD_PROPERTY_TYPE(ShapeId, (""), "Shape library", App::Prop_None,
-                      "External shape library identifier");
-    ADD_PROPERTY_TYPE(CutTool, (TopoDS_Shape()), "Shape library", App::Prop_Hidden,
-                      "Second tool for combined patterns");
+    ADD_PROPERTY_TYPE(ShapeId, (""), "Shape library", App::Prop_None, "External shape library identifier");
+    ADD_PROPERTY_TYPE(
+        CutTool,
+        (TopoDS_Shape()),
+        "Shape library",
+        App::Prop_Hidden,
+        "Second tool for combined patterns"
+    );
     ADD_PROPERTY_TYPE(Depth2, (5.0), "Hole", App::Prop_None, "Depth opposite the main direction");
     ADD_PROPERTY_TYPE(SideType, (0L), "Hole", App::Prop_None, "Directions of the main hole");
     SideType.setEnums(FeatureExtrude::SideTypesEnums);
@@ -1024,8 +1028,8 @@ double Hole::getThreadPitch() const
 
 double Hole::forwardDepth() const
 {
-    return std::strcmp(SideType.getValueAsString(), "Symmetric") == 0
-        ? Depth.getValue() * 0.5 : Depth.getValue();
+    return std::strcmp(SideType.getValueAsString(), "Symmetric") == 0 ? Depth.getValue() * 0.5
+                                                                      : Depth.getValue();
 }
 
 void Hole::updateThreadDepthParam()
@@ -1807,9 +1811,58 @@ static gp_Pnt toPnt(gp_Vec dir)
     return {dir.X(), dir.Y(), dir.Z()};
 }
 
+TopoShape Hole::applyTools(
+    const TopoShape& base,
+    const TopoShape& compound,
+    const std::vector<TopoShape>& tools,
+    const char* maker
+)
+{
+    // FreeCAD expands the compound into one multi-tool Boolean operation.
+    const double tolerance = FuzzyTolerance.getValue();
+    TopoShape result = makeTopoShape(false);
+    if (base.isNull()) {
+        result.makeElementBoolean(maker, tools, nullptr, tolerance);
+        return result;
+    }
+    const auto finish = [&](const TopoShape& shape) {
+        // The standard drill historically takes the first solid. Library
+        // operations check the body rule after both the boss and cut.
+        return *ShapeId.getValue() || getAddSubType() == Type::Additive ? shape : getSolid(shape);
+    };
+    // Intersecting the support with each disjoint tool in turn would remove everything.
+    const bool canRetry = tools.size() > 1 && getBooleanOperation() != BooleanOperation::Common;
+    try {
+        result.makeElementBoolean(maker, {base, compound}, nullptr, tolerance);
+        return finish(result);
+    }
+    catch (Standard_Failure& e) {
+        if (!canRetry) {
+            throw;
+        }
+        FC_WARN(
+            getFullName() << ": compound operation failed (" << e.GetMessageString() << "), retrying"
+        );
+    }
+    catch (Base::Exception& e) {
+        if (!canRetry) {
+            throw;
+        }
+        FC_WARN(getFullName() << ": compound operation failed (" << e.what() << "), retrying");
+    }
+
+    TopoShape current = base;
+    for (const auto& tool : tools) {
+        TopoShape next = makeTopoShape(false);
+        next.makeElementBoolean(maker, {current, tool}, nullptr, tolerance);
+        current = finish(next);
+    }
+    return current;
+}
+
 bool Hole::isCombined() const
 {
-    return Operation.getValue() == 3;
+    return std::strcmp(Operation.getValueAsString(), "Add and cut") == 0;
 }
 
 void Hole::getAddSubShape(Part::TopoShape& add, Part::TopoShape& cut)
@@ -1840,8 +1893,13 @@ App::DocumentObjectExecReturn* Hole::executeRecipe(
         auto module = Py::asObject(imported);
         auto feature = Py::asObject(getPyObject());
         auto* result = PyObject_CallMethod(
-            module.ptr(), "prototypes", "Oddd", feature.ptr(),
-            normal.X(), normal.Y(), normal.Z()
+            module.ptr(),
+            "prototypes",
+            "Oddd",
+            feature.ptr(),
+            normal.X(),
+            normal.Y(),
+            normal.Z()
         );
         if (!result) {
             throw Base::PyException();
@@ -1872,26 +1930,10 @@ App::DocumentObjectExecReturn* Hole::executeRecipe(
         if (locations.empty()) {
             throw Base::ValueError("Select sketch points, circles or arcs for the Hole");
         }
-        const auto* op = i == 0 ? Part::OpCodes::Fuse
-            : isCombined() ? Part::OpCodes::Cut : getBooleanMaker();
-        // Intersect the support with the entire set, not each disjoint tool in turn.
-        if (i == 1 && !isCombined() && getBooleanOperation() == BooleanOperation::Common) {
-            TopoShape next = makeTopoShape(false);
-            next.makeElementBoolean(op, {result, placed[i]}, nullptr, FuzzyTolerance.getValue());
-            result = next;
-            continue;
-        }
-        // Sequential operations also handle overlapping bosses and cutters.
-        for (const auto& tool : locations) {
-            TopoShape next = makeTopoShape(false);
-            if (result.isNull() && i == 0) {
-                next = tool;
-            }
-            else {
-                next.makeElementBoolean(op, {result, tool}, nullptr, FuzzyTolerance.getValue());
-            }
-            result = next;
-        }
+        const char* maker = i == 0 ? Part::OpCodes::Fuse
+            : isCombined()         ? Part::OpCodes::Cut
+                                   : getBooleanMaker();
+        result = applyTools(result, placed[i], locations, maker);
     }
     if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)
         || !isSingleSolidRuleSatisfied(result.getShape())) {
@@ -1913,7 +1955,7 @@ App::DocumentObjectExecReturn* Hole::execute()
     // Find the base shape
     TopoShape base;
     try {
-        base = getBaseTopoShape(Operation.getValue() >= 2);
+        base = getBaseTopoShape(getAddSubType() == Type::Additive);
     }
     catch (const Base::Exception&) {
         std::string text(QT_TRANSLATE_NOOP(
@@ -1971,7 +2013,7 @@ App::DocumentObjectExecReturn* Hole::execute()
                                                       );
         profileshape = moveProfileToStart(profileshape, holeDirection, startOffset, true);
 
-        if (*ShapeId.getValue() || Operation.getValue() >= 2) {
+        if (*ShapeId.getValue() || getAddSubType() == Type::Additive) {
             return executeRecipe(base, profileshape, zDir);
         }
         if (!CutTool.getShape().isNull()) {
@@ -2001,7 +2043,8 @@ App::DocumentObjectExecReturn* Hole::execute()
 
         const std::string sideType = SideType.getValueAsString();
         const double back = sideType == "Symmetric" ? length
-            : sideType == "Two sides" ? Depth2.getValue() : 0.0;
+            : sideType == "Two sides"               ? Depth2.getValue()
+                                                    : 0.0;
         if (sideType == "Two sides" && back <= Precision::Confusion()) {
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Side 2 depth must be positive")
@@ -2051,8 +2094,8 @@ App::DocumentObjectExecReturn* Hole::execute()
                 }
             }
             const double endRadius = radius - end / tan(TaperedAngleVal);
-            if (!(end > Precision::Confusion() && endRadius > Precision::Confusion()
-                  && tip >= end && std::isfinite(endRadius))) {
+            if (!(end > Precision::Confusion() && endRadius > Precision::Confusion() && tip >= end
+                  && std::isfinite(endRadius))) {
                 return new App::DocumentObjectExecReturn(
                     QT_TRANSLATE_NOOP("Exception", "Invalid side 2 depth, taper or drill point")
                 );
@@ -2254,76 +2297,13 @@ App::DocumentObjectExecReturn* Hole::execute()
             );
         }
 
-        TopoShape result = makeTopoShape(false);
-
-        // set the subtractive shape property for later usage in e.g. pattern
-        this->AddSubShape.setValue(compound);
-
+        AddSubShape.setValue(compound);
         if (base.isNull()) {
             Shape.setValue(compound);
             return App::DocumentObject::StdReturn;
         }
 
-        // First try cutting with compound which will be faster as it is done in
-        // parallel
-        bool retry = true;
-        const char* maker = getBooleanMaker();
-        try {
-            if (base.isNull()) {
-                result = compound;
-            }
-            else {
-                result.makeElementBoolean(maker, {base, compound}, nullptr, FuzzyTolerance.getValue());
-            }
-            result = getSolid(result);
-            retry = false;
-        }
-        catch (Standard_Failure& e) {
-            FC_WARN(
-                getFullName() << ": boolean operation with compound failed ("
-                              << e.GetMessageString() << "), retry…"
-            );
-        }
-        catch (Base::Exception& e) {
-            FC_WARN(
-                getFullName() << ": boolean operation with compound failed (" << e.what() << "), retry…"
-            );
-        }
-
-        if (retry) {
-            int i = 0;
-            for (auto& hole : holes) {
-                ++i;
-                try {
-                    result.makeElementBoolean(maker, {base, hole}, nullptr, FuzzyTolerance.getValue());
-                }
-                catch (Standard_Failure&) {
-                    std::string msg(
-                        QT_TRANSLATE_NOOP("Exception", "Boolean operation failed on profile Edge")
-                    );
-                    msg += std::to_string(i);
-                    return new App::DocumentObjectExecReturn(msg.c_str());
-                }
-                catch (Base::Exception& e) {
-                    e.reportException();
-                    std::string msg(
-                        QT_TRANSLATE_NOOP("Exception", "Boolean operation failed on profile Edge")
-                    );
-                    msg += std::to_string(i);
-                    return new App::DocumentObjectExecReturn(msg.c_str());
-                }
-                base = getSolid(result);
-                if (base.isNull()) {
-                    std::string msg(QT_TRANSLATE_NOOP(
-                        "Exception",
-                        "Boolean operation produced non-solid on profile Edge"
-                    ));
-                    msg += std::to_string(i);
-                    return new App::DocumentObjectExecReturn(msg.c_str());
-                }
-            }
-            result = base;
-        }
+        TopoShape result = applyTools(base, compound, holes, getBooleanMaker());
         result = refineShapeIfActive(result);
 
         if (!isSingleSolidRuleSatisfied(result.getShape())) {
@@ -2439,8 +2419,8 @@ TopoShape Hole::findHoles(
     const TopoDS_Shape& protoHole
 ) const
 {
-    TopoShape result = makeTopoShape(false);
     _holeLocations.clear();
+    const auto faces = makeTopoShape(protoHole).getSubTopoShapes(TopAbs_FACE);
 
     auto addHole = [&](Part::TopoShape const& baseshape, gp_Pnt loc) {
         _holeLocations.push_back(loc);
@@ -2457,7 +2437,7 @@ TopoShape Hole::findHoles(
         }
 
         Part::ShapeMapper mapper;
-        mapper.populate(status, baseshape, makeTopoShape(protoHole).getSubTopoShapes(TopAbs_FACE));
+        mapper.populate(status, baseshape, faces);
 
         TopoShape hole = makeTopoShape(-getID());
         hole.makeShapeWithElementMap(protoHole, mapper, {baseshape});

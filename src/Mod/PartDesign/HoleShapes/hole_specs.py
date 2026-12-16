@@ -1,35 +1,39 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Shared parameter declarations for the Hole catalog and task panel."""
+
 from math import radians, tan
 from typing import NamedTuple
 
 
 class Field(NamedTuple):
     label: str
-    short: str
     property: str
     kind: str
     default: float
 
 
 FIELDS = {
-    "diameter": Field("Bore diameter", "Bore Ø", "BoreDiameter", "Length", 4.6),
-    "depth": Field("Total depth", "Depth", "TotalDepth", "Length", 16),
-    "flats": Field("Inscribed diameter", "Pocket Ø", "InscribedDiameter", "Length", 10.3),
-    "sides": Field("Sides", "Sides", "Sides", "Integer", 6),
-    "pocket": Field("Pocket depth", "Recess", "PocketDepth", "Length", 4),
-    "lift": Field("Roof lift", "Lift", "RoofLift", "Length", 0.2),
-    "wall_lift": Field("Pocket lift", "Lift", "PocketLift", "Length", 0.2),
-    "layer": Field("Layer height", "Layer", "LayerHeight", "Length", 0.2),
-    "bridge_layers": Field("Bridge layers", "Layers", "BridgeLayers", "Integer", 2),
-    "side_entry": Field("Side entry", "Entry", "EntryReach", "Length", 0),
-    "slope": Field("Slope from horizontal", "Slope", "RoofSlope", "Angle", 45),
-    "chord": Field("Flat width", "Chord", "ChordWidth", "Length", 2.8),
-    "head_diameter": Field("Head diameter", "Head Ø", "HeadDiameter", "Length", 7.8),
-    "head_depth": Field("Head depth", "Head depth", "HeadDepth", "Length", 4.8),
-    "included": Field("Included angle", "Included", "IncludedAngle", "Angle", 90),
-    "width": Field("Width", "Width", "OutlineWidth", "Length", 10),
-    "height": Field("Height", "Height", "OutlineHeight", "Length", 10),
+    "angle": Field("Rotation", "Rotation", "Angle", 0),
+    "boss_diameter": Field("Boss diameter", "BossDiameter", "Length", 16),
+    "boss_height": Field("Boss height", "BossHeight", "Length", 4),
+    "boss_sides": Field("Boss sides (0 round)", "BossSides", "Integer", 0),
+    "diameter": Field("Bore diameter", "BoreDiameter", "Length", 4.6),
+    "depth": Field("Total depth", "TotalDepth", "Length", 16),
+    "flats": Field("Inscribed diameter", "InscribedDiameter", "Length", 10.3),
+    "sides": Field("Sides", "Sides", "Integer", 6),
+    "pocket": Field("Pocket depth", "PocketDepth", "Length", 4),
+    "lift": Field("Roof lift", "RoofLift", "Length", 0.2),
+    "wall_lift": Field("Pocket lift", "PocketLift", "Length", 0.2),
+    "layer": Field("Layer height", "LayerHeight", "Length", 0.2),
+    "bridge_layers": Field("Bridge layers", "BridgeLayers", "Integer", 2),
+    "side_entry": Field("Side entry", "EntryReach", "Distance", 0),
+    "slope": Field("Slope from horizontal", "RoofSlope", "Angle", 45),
+    "chord": Field("Flat width", "ChordWidth", "Length", 2.8),
+    "head_diameter": Field("Head diameter", "HeadDiameter", "Length", 7.8),
+    "head_depth": Field("Head depth", "HeadDepth", "Length", 4.8),
+    "included": Field("Included angle", "IncludedAngle", "Angle", 90),
+    "width": Field("Width", "OutlineWidth", "Length", 10),
+    "height": Field("Height", "OutlineHeight", "Length", 10),
 }
 
 
@@ -58,8 +62,12 @@ COMPONENTS = {
     "countersink": Component(("head",), ("included",)),
 }
 HEAD_PROFILES = ("round", "tear", "flat", "chord")
-ORIENTATIONS = {"ceiling": ("round",), "wall": HEAD_PROFILES, "floor": ("round",),
-                "custom": ("outline",)}
+ORIENTATIONS = {
+    "ceiling": ("round",),
+    "wall": HEAD_PROFILES,
+    "floor": ("round",),
+    "custom": ("outline",),
+}
 HEAD_TYPES = ("counterbore", "countersink")
 COUNTERBORES = ("offset", "polygon")
 
@@ -98,15 +106,20 @@ def components(recipe):
     return result
 
 
-def requirements(recipe):
-    return {key: FIELDS[key] for part in components(recipe).values() for key in part.fields}
+def parameter_fields(parts):
+    return {key: FIELDS[key] for part in parts.values() for key in part.fields}
 
 
 def with_head(base, head, round_stem=False, *, orientation=None, counterbore="offset"):
     """Compose a head with the profile, discarding dimensions of inactive components."""
-    recipe = dict(base, head=head, round_stem=round_stem,
-                  orientation=orientation or base["orientation"], counterbore=counterbore)
-    schema = requirements(recipe)
+    recipe = dict(
+        base,
+        head=head,
+        round_stem=round_stem,
+        orientation=orientation or base["orientation"],
+        counterbore=counterbore,
+    )
+    schema = parameter_fields(components(recipe))
     params = {k: v for k, v in base["params"].items() if k in schema}
     option = "polygon" if head == "counterbore" and counterbore == "polygon" else head
     params.update(base.get("head_defaults", {}).get(option, {}))
@@ -131,16 +144,19 @@ def resolve(recipe):
     recipe = dict(recipe)
     profile = recipe["profile"]
     if profile in ("floor", "wall", "ceiling"):  # Legacy polygon presets
-        recipe.update(profile="round", orientation=profile, head="counterbore",
-                      counterbore="polygon")
-    recipe.setdefault("orientation", "custom" if profile == "outline" else
-                      "floor" if profile == "round" else "wall")
+        recipe.update(
+            profile="round", orientation=profile, head="counterbore", counterbore="polygon"
+        )
+    recipe.setdefault(
+        "orientation",
+        "custom" if profile == "outline" else "floor" if profile == "round" else "wall",
+    )
     recipe.setdefault("counterbore", "offset")
     operation = recipe.get("operation", "Subtraction")
     if operation not in ("Subtraction", "Union", "Add and cut", "Common"):
         raise ValueError(f"Invalid shape operation {operation}")
     parts = components(recipe)
-    schema = requirements(recipe)
+    schema = parameter_fields(parts)
     overrides = dict(recipe.get("params", {}))
     if profile == "wall" and "lift" in overrides:
         overrides["wall_lift"] = overrides.pop("lift")
@@ -150,7 +166,7 @@ def resolve(recipe):
     extra = overrides.keys() - schema.keys()
     if extra:
         raise ValueError(f"Unused parameters: {sorted(extra)}")
-    params = {k: overrides.get(k, field.default) for k,field in schema.items()}
+    params = {k: overrides.get(k, field.default) for k, field in schema.items()}
     placement = ["position"]
     if any(part.angle for part in parts.values()) or "angle" in recipe.get("placement", []):
         placement.append("angle")
@@ -160,4 +176,4 @@ def resolve(recipe):
 def head_depth(p):
     if "head_depth" in p:
         return p["head_depth"]
-    return (p["head_diameter"] - p["diameter"]) / (2*tan(radians(p["included"]/2)))
+    return (p["head_diameter"] - p["diameter"]) / (2 * tan(radians(p["included"] / 2)))

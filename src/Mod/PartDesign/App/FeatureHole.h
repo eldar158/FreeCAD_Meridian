@@ -144,7 +144,6 @@ public:
     ) const;
     std::vector<gp_Pnt> getHoleLocations() const;
     void getAddSubShape(Part::TopoShape& add, Part::TopoShape& cut) override;
-    bool isCombined() const;
 
 protected:
     void onChanged(const App::Property* prop) override;
@@ -208,14 +207,22 @@ private:
     mutable std::vector<gp_Pnt> _holeLocations;
 
 public:
-    // Empty for the standard drilled hole. Only the catalog ID is persisted alongside the instance dimensions.
+    // Empty for the standard drilled hole. Only the catalog ID is persisted alongside the instance
+    // dimensions.
     App::PropertyString ShapeId;
     Part::PropertyPartShape CutTool;
     App::PropertyEnumeration SideType;
     App::PropertyLength Depth2;
 
 private:
+    bool isCombined() const;
     double forwardDepth() const;
+    TopoShape applyTools(
+        const TopoShape& base,
+        const TopoShape& compound,
+        const std::vector<TopoShape>& tools,
+        const char* maker
+    );
     App::DocumentObjectExecReturn* executeRecipe(
         const Part::TopoShape& base,
         const Part::TopoShape& profile,

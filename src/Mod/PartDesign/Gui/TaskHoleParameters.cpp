@@ -208,8 +208,10 @@ TaskHoleParameters::TaskHoleParameters(ViewProviderHole* HoleView, QWidget* pare
     sideType = new QComboBox(proxy);
     sideType->setObjectName(QStringLiteral("SideType"));
     sideType->addItems({tr("One side"), tr("Two sides"), tr("Symmetric")});
-    sideType->setToolTip(tr("Only the main hole extends behind the start plane. "
-                            "Symmetric splits the total depth equally between both sides."));
+    sideType->setToolTip(
+        tr("Only the main hole extends behind the start plane. "
+           "Symmetric splits the total depth equally between both sides.")
+    );
     sideType->setCurrentIndex(pcHole->SideType.getValue());
     const int sideRow = ui->TopLayout->rowCount();
     ui->TopLayout->addWidget(new QLabel(tr("Side type"), proxy), sideRow, 0);
@@ -364,7 +366,12 @@ TaskHoleParameters::TaskHoleParameters(ViewProviderHole* HoleView, QWidget* pare
         auto task = wrapper.fromQWidget(this);
         auto feature = Py::asObject(pcHole->getPyObject());
         auto* result = PyObject_CallMethod(
-            module.ptr(), "install", "OOO", parentWidget.ptr(), feature.ptr(), task.ptr()
+            module.ptr(),
+            "install",
+            "OOO",
+            parentWidget.ptr(),
+            feature.ptr(),
+            task.ptr()
         );
         if (!result) {
             throw Base::PyException();
@@ -1608,13 +1615,13 @@ void TaskHoleParameters::setGizmoPositions()
     startOffsetGizmo->setVisibility(hasStartOffset);
 
     holeDepthGizmo->Gizmo::setDraggerPlacement(
-        sideType->currentIndex() == 2
-            ? holePositions[0] + dir * (ui->Depth->rawValue() * 0.5)
-            : holePositions[0] - ui->HoleCutDepth->value().getValue() * dir,
+        sideType->currentIndex() == 2 ? holePositions[0] + dir * (ui->Depth->rawValue() * 0.5)
+                                      : holePositions[0] - ui->HoleCutDepth->value().getValue() * dir,
         -dir
     );
-    holeDepthGizmo->setVisibility(!*hole->ShapeId.getValue()
-                                 && std::string(hole->DepthType.getValueAsString()) == "Dimension");
+    holeDepthGizmo->setVisibility(
+        !*hole->ShapeId.getValue() && std::string(hole->DepthType.getValueAsString()) == "Dimension"
+    );
 
     holeDepthGizmo->setDragLength(ui->Depth->rawValue());
 }

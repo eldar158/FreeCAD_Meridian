@@ -1,11 +1,22 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Shape library controls embedded in the standard PartDesign Hole task."""
+
 import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets as W
 
-from . import (catalog, configure, ensure_dimension, feature_recipe, fields, settings,
-               side_settings, user_directory, prop)
+from . import (
+    apply_recipe,
+    catalog,
+    configure,
+    ensure_dimension,
+    feature_recipe,
+    fields,
+    settings,
+    side_settings,
+    user_directory,
+    prop,
+)
 from .diagram import DimensionView, StandardSidesDiagram
 from .hole_specs import HEAD_PROFILES, HEAD_TYPES, ORIENTATIONS, COUNTERBORES, head_depth, with_head
 from .print_holes import split_depth, validate
@@ -66,7 +77,7 @@ class ShapePanel(W.QWidget):
         self.views = []
         self.active_key = None
         layout = W.QVBoxLayout(self)
-        layout.setContentsMargins(0,0,0,0)
+        layout.setContentsMargins(0, 0, 0, 0)
         header = W.QFormLayout()
         layout.addLayout(header)
         self.selector = W.QComboBox()
@@ -79,7 +90,7 @@ class ShapePanel(W.QWidget):
         for name, profiles in ORIENTATIONS.items():
             if any(item["profile"] in profiles for item in self.items.values()):
                 self.orientation.addItem(tr(name.capitalize()), name)
-        key = feature.ShapeId or ("round" if feature.Operation in ("Union","Add and cut") else "")
+        key = feature.ShapeId or ("round" if feature.Operation in ("Union", "Add and cut") else "")
         self.recipe = None
         if key:
             try:
@@ -91,13 +102,16 @@ class ShapePanel(W.QWidget):
             self.orientation.setCurrentIndex(self.orientation.findData(self.recipe["orientation"]))
         elif key:
             self.orientation.addItem(tr("Missing shape") + " · " + key, "missing")
-            self.orientation.setCurrentIndex(self.orientation.count()-1)
+            self.orientation.setCurrentIndex(self.orientation.count() - 1)
         self.populate_shapes(key)
         folder = W.QToolButton()
         folder.setObjectName("LibraryFolder")
         folder.setIcon(self.style().standardIcon(W.QStyle.SP_DirOpenIcon))
-        folder.setToolTip(tr("Open user shape folder. Reopen Hole after editing JSON files.")
-                          + "\n" + str(user_directory()))
+        folder.setToolTip(
+            tr("Open user shape folder. Reopen Hole after editing JSON files.")
+            + "\n"
+            + str(user_directory())
+        )
         folder.clicked.connect(self.open_folder)
         row = W.QHBoxLayout()
         row.addWidget(self.orientation, 1)
@@ -106,7 +120,7 @@ class ShapePanel(W.QWidget):
         self.options = W.QWidget()
         layout.addWidget(self.options)
         settings_layout = W.QVBoxLayout(self.options)
-        settings_layout.setContentsMargins(0,0,0,0)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
         options = W.QFormLayout()
         self.options_form = options
         settings_layout.addLayout(options)
@@ -121,7 +135,9 @@ class ShapePanel(W.QWidget):
         self.counterbore.setObjectName("LibraryCounterboreStyle")
         for style in COUNTERBORES:
             self.counterbore.addItem(tr(style.capitalize()), style)
-        self.counterbore.setToolTip(tr("Offset enlarges the bore outline. Polygon adds a nut pocket."))
+        self.counterbore.setToolTip(
+            tr("Offset enlarges the bore outline. Polygon adds a nut pocket.")
+        )
         options.addRow(tr("Counterbore"), self.counterbore)
         self.stem = W.QCheckBox(tr("Round stem"))
         self.stem.setObjectName("LibraryRoundStem")
@@ -187,7 +203,9 @@ class ShapePanel(W.QWidget):
 
     def dimension_editor(self, key, path, kind, value, label):
         integer = kind == "Integer"
-        editor = self.loader.createWidget("Gui::IntSpinBox" if integer else "Gui::PrefQuantitySpinBox")
+        editor = self.loader.createWidget(
+            "Gui::IntSpinBox" if integer else "Gui::PrefQuantitySpinBox"
+        )
         editor.setObjectName("LibraryDepth2" if path == "Depth2" else path)
         editor.setAccessibleName(label)
         editor.setToolTip(label)
@@ -199,9 +217,9 @@ class ShapePanel(W.QWidget):
                 editor.setRange(3 if key == "sides" else 0, 1000)
         else:
             editor.setProperty("unit", "deg" if kind == "Angle" else "mm")
-            editor.setProperty("minimum", -1e5 if key in ("angle", "side_entry") else 0.)
+            editor.setProperty("minimum", -1e5 if key in ("angle", "side_entry") else 0.0)
             editor.setProperty("maximum", 1e5)
-            editor.setProperty("singleStep", 1. if kind == "Angle" else .1)
+            editor.setProperty("singleStep", 1.0 if kind == "Angle" else 0.1)
         binding = Gui.ExpressionBinding(editor)
         binding.bind(self.feature, path)
         if binding.hasExpression():
@@ -229,8 +247,9 @@ class ShapePanel(W.QWidget):
             self.counterbore.blockSignals(True)
             self.stem.blockSignals(True)
             self.head.setCurrentIndex(self.head.findData((preset or {}).get("head") or ""))
-            self.counterbore.setCurrentIndex(self.counterbore.findData(
-                (preset or {}).get("counterbore", "offset")))
+            self.counterbore.setCurrentIndex(
+                self.counterbore.findData((preset or {}).get("counterbore", "offset"))
+            )
             self.stem.setChecked(bool((preset or {}).get("round_stem")))
             self.head.blockSignals(False)
             self.counterbore.blockSignals(False)
@@ -238,8 +257,7 @@ class ShapePanel(W.QWidget):
         head = self.head.currentData() if supports_head else None
         self.options_form.setRowVisible(self.counterbore, head == "counterbore")
         style = self.counterbore.currentData() if head == "counterbore" else "offset"
-        can_use_stem = (head == "counterbore" and style == "offset"
-                        and base["profile"] != "round")
+        can_use_stem = head == "counterbore" and style == "offset" and base["profile"] != "round"
         self.options_form.setRowVisible(self.stem, can_use_stem)
         # FreeCAD invalidates its PySide wrappers on a deferred delete. Keep
         # the old spin boxes alive until then so new ones cannot reuse their
@@ -256,34 +274,48 @@ class ShapePanel(W.QWidget):
         self.editors.clear()
         if not key:
             if not initial:
-                configure(self.feature,"")
+                configure(self.feature, "")
                 self.preview()
             return
         if key not in self.items:
             self.status.setText(tr("Restore the missing catalog in") + " " + str(user_directory()))
             self.status.show()
             return
-        recipe = with_head(base, head or None, can_use_stem and self.stem.isChecked(),
-                           orientation=orientation, counterbore=style)
+        recipe = with_head(
+            base,
+            head or None,
+            can_use_stem and self.stem.isChecked(),
+            orientation=orientation,
+            counterbore=style,
+        )
         previous = self.recipe
         self.recipe = recipe
-        values = settings(self.feature,recipe,op)
+        values = settings(self.feature, recipe, op)
         if not initial and old != key:
             # Keep edited shared dimensions, including the signed side reach,
             # when changing only the bore inside a configured counterbore.
             for name, default in recipe["params"].items():
-                if (not old or not previous or name not in previous["params"]
-                        or values[name] == previous["params"][name]):
+                if (
+                    not old
+                    or not previous
+                    or name not in previous["params"]
+                    or values[name] == previous["params"][name]
+                ):
                     values[name] = default
-        schema = fields(recipe,op)
+        schema = fields(recipe, op)
         if self.sides is not None and self.feature.SideType == "Two sides":
-            self.depth2 = self.dimension_editor("depth2", "Depth2", "Length",
-                                                self.feature.Depth2.Value, tr("Side 2 depth"))
+            self.depth2 = self.dimension_editor(
+                "depth2", "Depth2", "Length", self.feature.Depth2.Value, tr("Side 2 depth")
+            )
             self.depth2.setToolTip(tr("Depth opposite the main hole direction"))
-            QtCore.QObject.connect(self.depth2, QtCore.SIGNAL("valueChanged(double)"), self.change_depth2)
-        for name,field in schema.items():
-            ensure_dimension(self.feature, name, field, values[name])
-            editor = self.dimension_editor(name, prop(field), field.kind, values[name], tr(field.label))
+            QtCore.QObject.connect(
+                self.depth2, QtCore.SIGNAL("valueChanged(double)"), self.change_depth2
+            )
+        for name, field in schema.items():
+            ensure_dimension(self.feature, field, values[name])
+            editor = self.dimension_editor(
+                name, prop(field), field.kind, values[name], tr(field.label)
+            )
             if name == "depth" and self.depth2 is not None:
                 editor.setAccessibleName(tr("Side 1 depth"))
                 editor.setToolTip(tr("Depth from the start plane, including the head"))
@@ -304,22 +336,25 @@ class ShapePanel(W.QWidget):
             self.views.append(view)
             self.dimensions.addRow(view)
             placed.update(view.controls)
-        for name,field in schema.items():
+        for name, field in schema.items():
             editor = self.editors[name]
             if name == "side_entry":
                 if not Gui.ExpressionBinding(editor).hasExpression():
-                    set_editor_value(editor, abs(values[name]) or values["flats"]+2)
+                    set_editor_value(editor, abs(values[name]) or values["flats"] + 2)
                 editor.setToolTip(tr("Side entry reach. A negative expression opens to the left."))
-                QtCore.QObject.connect(editor, QtCore.SIGNAL("showFormulaDialog(bool)"),
-                                       self.entry_formula_dialog)
+                QtCore.QObject.connect(
+                    editor, QtCore.SIGNAL("showFormulaDialog(bool)"), self.entry_formula_dialog
+                )
                 self.entry.currentIndexChanged.connect(self.update_values)
             elif name not in placed:
-                self.dimensions.addRow(tr(field.label),editor)
+                self.dimensions.addRow(tr(field.label), editor)
             if field.kind == "Integer":
                 editor.valueChanged.connect(self.update_values)
             else:
                 # PySide exposes only the Base::Quantity overload by attribute.
-                QtCore.QObject.connect(editor, QtCore.SIGNAL("valueChanged(double)"), self.update_values)
+                QtCore.QObject.connect(
+                    editor, QtCore.SIGNAL("valueChanged(double)"), self.update_values
+                )
         self.update_values(initial=initial or side_only)
 
     def entry_formula_dialog(self, opened):
@@ -343,19 +378,17 @@ class ShapePanel(W.QWidget):
     def update_values(self, *_, initial=False):
         recipe = self.recipe
         op = self.operation
-        values = {k:editor_value(box) for k,box in self.editors.items()}
+        values = {k: editor_value(box) for k, box in self.editors.items()}
         if "side_entry" in values:
             editor = self.editors["side_entry"]
             if not Gui.ExpressionBinding(editor).hasExpression():
-                magnitude = max(.001, abs(values["side_entry"]))
+                magnitude = max(0.001, abs(values["side_entry"]))
                 if values["side_entry"] != magnitude:
                     set_editor_value(editor, magnitude)
-                values["side_entry"] = magnitude * (0,1,-1)[self.entry.currentIndex()]
+                values["side_entry"] = magnitude * (0, 1, -1)[self.entry.currentIndex()]
         try:
             if not initial:
-                configure(self.feature, self.active_key, op, head=recipe.get("head") or "none",
-                          orientation=recipe["orientation"], counterbore=recipe["counterbore"],
-                          round_stem=recipe.get("round_stem", False), **values)
+                apply_recipe(self.feature, recipe, op, values)
                 self.preview()
             # A single edit can also change other dimensions through expressions.
             for key, editor in self.editors.items():
@@ -377,13 +410,13 @@ class ShapePanel(W.QWidget):
                 set_editor_value(self.depth2, back)
             for view in self.views:
                 view.set_values(dict(values, side_type=mode, depth2=back))
-            p = {k:values[k] for k in recipe["params"]}
+            p = {k: values[k] for k in recipe["params"]}
             p["depth"], _ = split_depth(p["depth"], mode, back)
-            validate(recipe,p)
+            validate(recipe, p)
             notes = []
-            if op=="Add and cut":
+            if op == "Add and cut":
                 notes.append(tr("Depth is measured from the top of the boss."))
-            elif op=="Union":
+            elif op == "Union":
                 notes.append(tr("The profile grows outward from the sketch."))
             if "included" in p:
                 notes.append(tr("Countersink depth %.3f mm") % head_depth(p))

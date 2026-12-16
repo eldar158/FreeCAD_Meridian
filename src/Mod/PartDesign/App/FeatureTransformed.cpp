@@ -46,7 +46,6 @@
 #include "FeatureTransformed.h"
 #include "Body.h"
 #include "FeatureAddSub.h"
-#include "FeatureHole.h"
 #include "FeatureMultiTransform.h"
 #include "FeatureMirrored.h"
 #include "FeatureLinearPattern.h"
@@ -485,8 +484,12 @@ App::DocumentObjectExecReturn* Transformed::execute()
                 Part::TopoShape before = transformToSupport(feature->getBaseTopoShape(true));
                 Part::TopoShape after = transformToSupport(feature->Shape.getShape());
 
-                Part::TopoShape delta;
-                if (feature->getAddSubType() == FeatureAddSub::Type::Additive) {
+                // A feature may supply both a fuse and a cut tool. Undo
+                // both deltas when suppressing its original occurrence.
+                Part::TopoShape added, removed;
+                feature->getAddSubShape(added, removed);
+                if (!added.isNull()) {
+                    Part::TopoShape delta;
                     if (before.isNull()) {
                         delta = after;
                     }
@@ -497,12 +500,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                         supportShape.makeElementCut({supportShape, delta});
                     }
                 }
-                // Suppressing the original combined Hole must also put back
-                // material it removed from the support.
-                const auto* hole = freecad_cast<Hole*>(feature);
-                if ((feature->getAddSubType() == FeatureAddSub::Type::Subtractive
-                     || (hole && hole->isCombined())) && !before.isNull()) {
-                    delta = Part::TopoShape();
+                if (!removed.isNull() && !before.isNull()) {
+                    Part::TopoShape delta;
                     delta.makeElementCut({before, after});
                     if (!delta.isNull()) {
                         if (supportShape.isNull()) {
