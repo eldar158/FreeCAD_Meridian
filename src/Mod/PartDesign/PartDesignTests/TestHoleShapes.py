@@ -41,6 +41,7 @@ class TestHoleShapes(unittest.TestCase):
         # The Python catalog can be updated while the original C++ module
         # remains loaded. Exercise its execution path without side properties.
         self.apply("round", diameter=4, depth=8)
+
         class LegacyHole:
             def __getattr__(self, name):
                 if name in ("SideType", "Depth2"):
@@ -65,7 +66,7 @@ class TestHoleShapes(unittest.TestCase):
         self.assertTrue(hole.isValid(), hole.getStatusString())
         self.assertAlmostEqual(hole.AddSubShape.BoundBox.ZMin, 2, places=5)
         self.assertAlmostEqual(hole.AddSubShape.BoundBox.ZMax, 8, places=5)
-        self.assertAlmostEqual(self.base.Shape.Volume-hole.Shape.Volume, 24*pi)
+        self.assertAlmostEqual(self.base.Shape.Volume - hole.Shape.Volume, 24 * pi)
         hole.SideType = "Two sides"
         hole.Depth = 4
         hole.Depth2 = 2
@@ -74,19 +75,19 @@ class TestHoleShapes(unittest.TestCase):
         hole.HoleCutDepth = 1
         self.doc.recompute()
         self.assertTrue(hole.isValid(), hole.getStatusString())
-        self.assertAlmostEqual(self.base.Shape.Volume-hole.Shape.Volume, 36*pi)
+        self.assertAlmostEqual(self.base.Shape.Volume - hole.Shape.Volume, 36 * pi)
         for rev in (True, False):
             hole.Reversed = rev
             self.doc.recompute()
             sign = -1 if rev else 1
-            self.assertTrue(hole.Shape.isInside(App.Vector(18,15,5+.5*sign),1e-6,False))
-            self.assertFalse(hole.Shape.isInside(App.Vector(18,15,5-.5*sign),1e-6,False))
+            self.assertTrue(hole.Shape.isInside(App.Vector(18, 15, 5 + 0.5 * sign), 1e-6, False))
+            self.assertFalse(hole.Shape.isInside(App.Vector(18, 15, 5 - 0.5 * sign), 1e-6, False))
         hole.HoleCutType = "Countersink"
         hole.HoleCutDiameter = 8
         hole.HoleCutCountersinkAngle = 90
         self.doc.recompute()
         self.assertTrue(hole.isValid(), hole.getStatusString())
-        self.assertAlmostEqual(self.base.Shape.Volume-hole.Shape.Volume, (24+32/3)*pi)
+        self.assertAlmostEqual(self.base.Shape.Volume - hole.Shape.Volume, (24 + 32 / 3) * pi)
         hole.HoleCutType = "None"
         hole.SideType = "Symmetric"
         hole.DrillPoint = "Angled"
@@ -95,37 +96,55 @@ class TestHoleShapes(unittest.TestCase):
             self.doc.recompute()
             self.assertTrue(hole.isValid(), hole.getStatusString())
             bounds = hole.AddSubShape.BoundBox
-            self.assertAlmostEqual(bounds.ZMin+bounds.ZMax,10,places=5)
+            self.assertAlmostEqual(bounds.ZMin + bounds.ZMax, 10, places=5)
         hole.DepthType = "ThroughAll"
         self.doc.recompute()
-        self.assertAlmostEqual(self.base.Shape.Volume-hole.Shape.Volume, 40*pi)
+        self.assertAlmostEqual(self.base.Shape.Volume - hole.Shape.Volume, 40 * pi)
 
     def testLibrarySides(self):
-        self.sketch.Placement = App.Placement(App.Vector(15,15,5), App.Rotation())
+        self.sketch.Placement = App.Placement(App.Vector(15, 15, 5), App.Rotation())
         hole = self.hole
         hole.SideType = "Two sides"
         hole.Depth2 = 2
-        for profile in ("round","tear","flat","chord"):
-            for head in ("counterbore","countersink"):
+        for profile in ("round", "tear", "flat", "chord"):
+            for head in ("counterbore", "countersink"):
                 with self.subTest(profile=profile, head=head):
                     extra = dict(head_depth=1.5) if head == "counterbore" else dict(included=90)
-                    self.apply(profile, orientation="wall", head=head, diameter=5,
-                               depth=4, head_diameter=8, **extra)
+                    self.apply(
+                        profile,
+                        orientation="wall",
+                        head=head,
+                        diameter=5,
+                        depth=4,
+                        head_diameter=8,
+                        **extra
+                    )
                     tool = hole.AddSubShape
-                    self.assertAlmostEqual(tool.BoundBox.ZMin,1,places=5)
-                    self.assertAlmostEqual(tool.BoundBox.ZMax,7,places=5)
-                    sections = [Part.Face(tool.slice(App.Vector(0,0,1), z)[0]).Area
-                                for z in (2,4.75,6)]
+                    self.assertAlmostEqual(tool.BoundBox.ZMin, 1, places=5)
+                    self.assertAlmostEqual(tool.BoundBox.ZMax, 7, places=5)
+                    sections = [
+                        Part.Face(tool.slice(App.Vector(0, 0, 1), z)[0]).Area for z in (2, 4.75, 6)
+                    ]
                     self.assertAlmostEqual(sections[0], sections[2], places=5)
                     self.assertGreater(sections[1], sections[2])
         hole.SideType = "Symmetric"
-        self.apply("round", orientation="ceiling", head="counterbore", counterbore="polygon",
-                   depth=8, pocket=2, bridge_layers=3, diameter=4, sides=6, side_entry=15)
+        self.apply(
+            "round",
+            orientation="ceiling",
+            head="counterbore",
+            counterbore="polygon",
+            depth=8,
+            pocket=2,
+            bridge_layers=3,
+            diameter=4,
+            sides=6,
+            side_entry=15,
+        )
         bounds = hole.AddSubShape.BoundBox
-        self.assertAlmostEqual(bounds.ZMin,1,places=5)
-        self.assertAlmostEqual(bounds.ZMax,9,places=5)
-        back, = hole.AddSubShape.slice(App.Vector(0,0,1), 6)
-        self.assertAlmostEqual(Part.Face(back).Area,4*pi)
+        self.assertAlmostEqual(bounds.ZMin, 1, places=5)
+        self.assertAlmostEqual(bounds.ZMax, 9, places=5)
+        (back,) = hole.AddSubShape.slice(App.Vector(0, 0, 1), 6)
+        self.assertAlmostEqual(Part.Face(back).Area, 4 * pi)
         hole.LibraryTotalDepth = 4.5
         self.doc.recompute()
         self.assertFalse(hole.isValid())
@@ -136,7 +155,7 @@ class TestHoleShapes(unittest.TestCase):
         self.hole.StartType = "Offset"
         self.hole.StartOffset = 4
         volume = self.apply("round", head="none", diameter=4, depth=3)
-        self.assertAlmostEqual(self.base.Shape.Volume-volume,27*pi)
+        self.assertAlmostEqual(self.base.Shape.Volume - volume, 27 * pi)
         with tempfile.TemporaryDirectory() as directory:
             name = str(Path(directory) / "Sides.FCStd")
             self.doc.saveAs(name)
@@ -146,13 +165,20 @@ class TestHoleShapes(unittest.TestCase):
             hole.touch()
             self.doc.recompute()
             self.assertEqual(hole.SideType, "Two sides")
-            self.assertEqual(hole.Depth2.Value,3.75)
+            self.assertEqual(hole.Depth2.Value, 3.75)
             self.assertAlmostEqual(hole.Shape.Volume, volume)
 
     def testLinkedShapeDimensions(self):
         hole = self.hole
-        self.apply("flat", orientation="wall", head="counterbore", counterbore="polygon",
-                   diameter=5, flats=9, side_entry=-36)
+        self.apply(
+            "flat",
+            orientation="wall",
+            head="counterbore",
+            counterbore="polygon",
+            diameter=5,
+            flats=9,
+            side_entry=-36,
+        )
         expressions = {
             "LibraryInscribedDiameter": "LibraryBoreDiameter + 4 mm",
             "LibraryEntryReach": "-4 * LibraryInscribedDiameter",
@@ -167,40 +193,77 @@ class TestHoleShapes(unittest.TestCase):
         self.assertAlmostEqual(hole.LibraryRoofSlope.Value, 45)
         self.assertAlmostEqual(hole.LibraryInscribedDiameter.Value, 11)
         self.assertAlmostEqual(hole.LibraryEntryReach.Value, -44)
-        self.assertAlmostEqual(hole.AddSubShape.BoundBox.XMin, 15-44, places=5)
+        self.assertAlmostEqual(hole.AddSubShape.BoundBox.XMin, 15 - 44, places=5)
         self.assertEqual(set(dict(hole.ExpressionEngine)), set(expressions))
+
+    def testUnchangedConfiguration(self):
+        options = dict(
+            orientation="ceiling",
+            head="counterbore",
+            counterbore="polygon",
+            diameter=5,
+            depth=16,
+            flats=10,
+            pocket=3,
+            bridge_layers=4,
+        )
+        self.apply("round", **options)
+        library.configure(self.hole, "round", **options)
+        self.assertNotIn("Touched", self.hole.State)
 
     def testOperations(self):
         base = self.base.Shape.Volume
-        self.assertAlmostEqual(self.apply("round", diameter=4), base - 40*pi)
-        self.assertAlmostEqual(self.apply("round", "Union", diameter=4, depth=6), base + 24*pi)
-        volume = self.apply("round", "Add and cut", diameter=4, depth=18,
-                            boss_diameter=10, boss_height=6)
-        self.assertAlmostEqual(volume, base + (150-64)*pi)
+        self.assertAlmostEqual(self.apply("round", diameter=4), base - 40 * pi)
+        self.assertAlmostEqual(self.apply("round", "Union", diameter=4, depth=6), base + 24 * pi)
+        volume = self.apply(
+            "round", "Add and cut", diameter=4, depth=18, boss_diameter=10, boss_height=6
+        )
+        self.assertAlmostEqual(volume, base + (150 - 64) * pi)
         self.hole.LibraryBoreDiameter = 6
         self.doc.recompute()
-        self.assertAlmostEqual(self.hole.Shape.Volume, base + (150-144)*pi)
+        self.assertAlmostEqual(self.hole.Shape.Volume, base + (150 - 144) * pi)
 
     def testPattern(self):
         base = self.base.Shape.Volume
-        delta = self.apply("round", "Add and cut", diameter=4, depth=18,
-                           boss_diameter=10, boss_height=6) - base
+        delta = (
+            self.apply(
+                "round", "Add and cut", diameter=4, depth=18, boss_diameter=10, boss_height=6
+            )
+            - base
+        )
         pattern = self.body.newObject("PartDesign::LinearPattern", "Pattern")
         pattern.Originals = [self.hole]
         pattern.Direction = (self.body.Origin.OriginFeatures[0], [""])
         pattern.Length, pattern.Occurrences = 45, 3
         self.doc.recompute()
-        self.assertAlmostEqual(pattern.Shape.Volume, base + 3*delta)
+        self.assertAlmostEqual(pattern.Shape.Volume, base + 3 * delta)
         pattern.SuppressedIndices = [0]
         self.doc.recompute()
-        self.assertAlmostEqual(pattern.Shape.Volume, base + 2*delta)
+        self.assertAlmostEqual(pattern.Shape.Volume, base + 2 * delta)
+
+    def testInvalidCatalogDoesNotShadowBuiltins(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            library, "user_directory", return_value=Path(directory)
+        ):
+            path = Path(directory) / "shop.json"
+            entry = {"id": "local", "label": "Local", "profile": "round"}
+            path.write_text(json.dumps([entry, dict(entry, id="round")]))
+            self.assertNotIn("local", library.catalog())
+            self.assertEqual(library.lookup("round")["label"], "Round")
+            path.write_text(json.dumps([entry]))
+            self.assertIn("local", library.catalog())
 
     def testExternalOutline(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
-                library, "user_directory", return_value=Path(directory)):
+            library, "user_directory", return_value=Path(directory)
+        ):
             catalog = Path(directory) / "test.json"
-            recipe = {"id": "demo-slot", "label": "Custom test outline", "profile": "outline",
-                      "points": [[-1, -1], [1, -1], [1, 1], [-1, 1]]}
+            recipe = {
+                "id": "demo-slot",
+                "label": "Custom test outline",
+                "profile": "outline",
+                "points": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+            }
             catalog.write_text(json.dumps([recipe]))
             base = self.base.Shape.Volume
             self.assertAlmostEqual(self.apply("demo-slot", width=8, height=4), base - 320)
@@ -235,22 +298,36 @@ class TestHoleShapes(unittest.TestCase):
         self.doc.recompute()
         self.assertLess(self.apply("ceiling", diameter=6.4, pocket=6.8), base)
 
+    def testOverlappingPositions(self):
+        # The two cutters intersect each other. The overlap must be removed once.
+        self.sketch.addGeometry(Part.Circle(App.Vector(3, 0, 0), App.Vector(0, 0, 1), 2))
+        self.doc.recompute()
+        first = Part.makeCylinder(2, 10, App.Vector(15, 15, 0))
+        second = Part.makeCylinder(2, 10, App.Vector(18, 15, 0))
+        expected = self.base.Shape.Volume - first.fuse(second).Volume
+        self.assertAlmostEqual(self.apply("round", diameter=4, depth=12), expected, places=5)
+
     def testWallAndMultiplePositions(self):
-        self.sketch.Placement = App.Placement(App.Vector(15, 0, 5),
-                                              App.Rotation(App.Vector(1, 0, 0), 90))
+        self.sketch.Placement = App.Placement(
+            App.Vector(15, 0, 5), App.Rotation(App.Vector(1, 0, 0), 90)
+        )
         self.sketch.addGeometry(Part.Circle(App.Vector(20, 0, 0), App.Vector(0, 0, 1), 2))
         self.doc.recompute()
-        self.assertAlmostEqual(self.apply("round", "Add and cut", diameter=4,
-                                          boss_diameter=8, boss_height=3, depth=10),
-                               self.base.Shape.Volume + 2*(48-40)*pi)
+        self.assertAlmostEqual(
+            self.apply(
+                "round", "Add and cut", diameter=4, boss_diameter=8, boss_height=3, depth=10
+            ),
+            self.base.Shape.Volume + 2 * (48 - 40) * pi,
+        )
         self.assertAlmostEqual(self.hole.Shape.BoundBox.YMin, -3)
         self.assertFalse(self.hole.Shape.isInside(App.Vector(35, 4, 5), 1e-6, False))
 
     def testCeiling(self):
         for n, reach in ((4, -17), (6, 0), (8, 17)):
             with self.subTest(n=n):
-                self.assertLess(self.apply("ceiling", sides=n, side_entry=reach),
-                                self.base.Shape.Volume)
+                self.assertLess(
+                    self.apply("ceiling", sides=n, side_entry=reach), self.base.Shape.Volume
+                )
                 self.assertFalse(self.hole.Shape.isInside(App.Vector(15, 15, 1), 1e-6, False))
 
     def testBridgeLayers(self):
@@ -264,9 +341,9 @@ class TestHoleShapes(unittest.TestCase):
             tool = self.hole.AddSubShape
             # The pocket starts on the top of the 10 mm plate. Section the last
             # transition and then the first round layer through its center.
-            end = 10 - 6.8 - count * .2
-            last, = tool.slice(App.Vector(0, 0, 1), end + .1)
-            bore, = tool.slice(App.Vector(0, 0, 1), end - .1)
+            end = 10 - 6.8 - count * 0.2
+            (last,) = tool.slice(App.Vector(0, 0, 1), end + 0.1)
+            (bore,) = tool.slice(App.Vector(0, 0, 1), end - 0.1)
             self.assertEqual(len(last.Edges), 2**count)
             self.assertAlmostEqual(Part.Face(bore).Area, pi * 3.2**2, places=5)
         self.assertGreater(volumes[0], volumes[1])
@@ -290,10 +367,15 @@ class TestHoleShapes(unittest.TestCase):
         self.assertNotIn("LibraryBridgeLimit", self.hole.PropertiesList)
         self.assertIn("Hidden", self.hole.getEditorMode("Operation"))
         with tempfile.TemporaryDirectory() as directory, patch.object(
-                library, "user_directory", return_value=Path(directory)):
-            definition = {"id": "test-post", "label": "Test post",
-                          "operation": "Union", "profile": "round"}
-            (Path(directory)/"post.json").write_text(json.dumps([definition]))
+            library, "user_directory", return_value=Path(directory)
+        ):
+            definition = {
+                "id": "test-post",
+                "label": "Test post",
+                "operation": "Union",
+                "profile": "round",
+            }
+            (Path(directory) / "post.json").write_text(json.dumps([definition]))
             library.configure(self.hole, "test-post")
             self.doc.recompute()
             self.assertTrue(self.hole.isValid(), self.hole.getStatusString())
@@ -312,38 +394,62 @@ class TestHoleShapes(unittest.TestCase):
         for profile in ("round", "tear", "flat", "chord"):
             for style in ("offset", "polygon"):
                 with self.subTest(profile=profile, style=style):
-                    options = (dict(sides=5, side_entry=-18, wall_lift=.35, flats=12)
-                               if style == "polygon" else dict(head_diameter=10))
-                    self.apply(profile, orientation="wall", head="counterbore",
-                               counterbore=style, diameter=5, **options)
+                    options = (
+                        dict(sides=5, side_entry=-18, wall_lift=0.35, flats=12)
+                        if style == "polygon"
+                        else dict(head_diameter=10)
+                    )
+                    self.apply(
+                        profile,
+                        orientation="wall",
+                        head="counterbore",
+                        counterbore=style,
+                        diameter=5,
+                        **options
+                    )
                     self.assertEqual(self.hole.ShapeId, profile)
                     recipe = library.feature_recipe(self.hole)
                     self.assertEqual(recipe["orientation"], "wall")
                     self.assertEqual(recipe["counterbore"], style)
-                    self.assertEqual("side_entry" in recipe["params"], style=="polygon")
+                    self.assertEqual("side_entry" in recipe["params"], style == "polygon")
                     self.assertNotIn("bridge_layers", recipe["params"])
-                    self.assertFalse(self.hole.Shape.isInside(App.Vector(15,15,1),1e-6,False))
+                    self.assertFalse(self.hole.Shape.isInside(App.Vector(15, 15, 1), 1e-6, False))
 
     def testCeilingCounterbores(self):
         for style in ("offset", "polygon"):
-            for count in (2,3,4):
+            for count in (2, 3, 4):
                 with self.subTest(style=style, count=count):
-                    params = (dict(head_diameter=8, head_depth=4) if style=="offset"
-                              else dict(sides=8, flats=10, pocket=4))
-                    self.apply("round", orientation="ceiling", head="counterbore",
-                               counterbore=style, diameter=4, bridge_layers=count, **params)
-                    end = 6-count*.2
-                    before, = self.hole.AddSubShape.slice(App.Vector(0,0,1), end+.1)
-                    after, = self.hole.AddSubShape.slice(App.Vector(0,0,1), end-.1)
+                    params = (
+                        dict(head_diameter=8, head_depth=4)
+                        if style == "offset"
+                        else dict(sides=8, flats=10, pocket=4)
+                    )
+                    self.apply(
+                        "round",
+                        orientation="ceiling",
+                        head="counterbore",
+                        counterbore=style,
+                        diameter=4,
+                        bridge_layers=count,
+                        **params
+                    )
+                    end = 6 - count * 0.2
+                    (before,) = self.hole.AddSubShape.slice(App.Vector(0, 0, 1), end + 0.1)
+                    (after,) = self.hole.AddSubShape.slice(App.Vector(0, 0, 1), end - 0.1)
                     self.assertEqual(len(before.Edges), 2**count)
-                    self.assertAlmostEqual(Part.Face(after).Area, 4*pi, places=5)
+                    self.assertAlmostEqual(Part.Face(after).Area, 4 * pi, places=5)
         self.apply("round", orientation="floor", head="counterbore", counterbore="offset")
         self.assertNotIn("bridge_layers", library.feature_recipe(self.hole)["params"])
 
     def testComposedFields(self):
         self.apply("flat_cs", "Add and cut", boss_sides=6)
-        for name in ("LibraryBossSides", "LibraryRoofLift", "LibraryRoofSlope",
-                     "LibraryIncludedAngle", "LibraryBoreDiameter"):
+        for name in (
+            "LibraryBossSides",
+            "LibraryRoofLift",
+            "LibraryRoofSlope",
+            "LibraryIncludedAngle",
+            "LibraryBoreDiameter",
+        ):
             self.assertIn(name, self.hole.PropertiesList)
 
     def testSelectableHeads(self):
@@ -362,8 +468,15 @@ class TestHoleShapes(unittest.TestCase):
                 self.assertAlmostEqual(self.apply(profile, head="counterbore"), bored)
 
     def testHeadPersistence(self):
-        volume = self.apply("tear", "Add and cut", head="counterbore", round_stem=True,
-                            head_diameter=9, head_depth=2.5, slope=38)
+        volume = self.apply(
+            "tear",
+            "Add and cut",
+            head="counterbore",
+            round_stem=True,
+            head_diameter=9,
+            head_depth=2.5,
+            slope=38,
+        )
         with tempfile.TemporaryDirectory() as directory:
             name = str(Path(directory) / "Head.FCStd")
             self.doc.saveAs(name)
@@ -384,6 +497,5 @@ class TestHoleShapes(unittest.TestCase):
         self.doc.recompute()
         self.assertTrue(self.hole.isValid(), self.hole.getStatusString())
         expected = self.hole.Shape.Volume
-        self.assertAlmostEqual(self.apply("flat", head="counterbore", round_stem=True),
-                               expected)
+        self.assertAlmostEqual(self.apply("flat", head="counterbore", round_stem=True), expected)
         self.assertEqual(self.hole.ShapeId, "flat")
