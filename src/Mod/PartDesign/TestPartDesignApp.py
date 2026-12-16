@@ -36,6 +36,7 @@ from PartDesignTests.TestPad import TestPad
 from PartDesignTests.TestPocket import TestPocket
 from PartDesignTests.TestHelix import TestHelix
 from PartDesignTests.TestHole import TestHole
+from PartDesignTests.TestHoleShapes import TestHoleShapes
 from PartDesignTests.TestRevolve import TestRevolve
 from PartDesignTests.TestPipe import TestPipe
 from PartDesignTests.TestLoft import TestLoft

@@ -44,6 +44,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestPocket.py
     PartDesignTests/TestHelix.py
     PartDesignTests/TestHole.py
+    PartDesignTests/TestHoleShapes.py
     PartDesignTests/TestRevolve.py
     PartDesignTests/TestLoft.py
     PartDesignTests/TestPipe.py
