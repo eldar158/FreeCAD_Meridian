@@ -116,14 +116,13 @@ class TestActiveObject(unittest.TestCase):
         self.assertTrue(boolean.isValid())
         source.ViewObject.hide()
 
+        # Expand both paths through the document so pending tree items are created first.
+        gui_doc = FreeCADGui.getDocument(self.doc.Name)
+        for obj in (container, result, boolean):
+            gui_doc.toggleTreeItem(obj, 3)  # Expand path
+        FreeCADGui.updateGui()
         flags = QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive
-        FreeCADGui.updateGui()
         trees = FreeCADGui.getMainWindow().findChildren(QtWidgets.QTreeWidget)
-        for tree in trees:
-            for obj in (container, result, boolean):
-                for item in tree.findItems(obj.Label, flags, 0):
-                    item.setExpanded(True)
-        FreeCADGui.updateGui()
         self.assertEqual(
             {
                 item.parent().text(0)
