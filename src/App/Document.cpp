@@ -2976,6 +2976,21 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
 
     try {
         std::set<DocumentObject*> filter;
+        std::set<DocumentObject*> failed;
+
+        // The second pass may replace an intermediate input after a consumer
+        // failed. Unblock only consumers whose inputs actually got updated.
+        // Another failed input must still block all of its dependants.
+        auto inputUpdated = [&](DocumentObject* consumer) {
+            if (failed.empty() || !failed.erase(consumer)) {
+                return;
+            }
+            filter.clear();
+            for (auto* other : failed) {
+                other->getInListEx(filter, true);
+                filter.insert(other);
+            }
+        };
         size_t idx = 0;
         // maximum two passes to allow some form of dependency inversion
         for (int passes = 0; passes < 2 && idx < topoSortedObjects.size(); ++passes) {
@@ -2995,11 +3010,12 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                 if (obj->mustRecompute()) {
                     doRecompute = true;
                     ++objectCount;
+                    if (passes > 0) {
+                        d->clearRecomputeLog(obj);
+                    }
                     int res = _recomputeFeature(obj);
                     if (res != 0) {
-                        if (hasError) {
-                            *hasError = true;
-                        }
+                        failed.insert(obj);
                         if (res < 0) {
                             passes = 2;
                             break;
@@ -3019,6 +3035,7 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         for (auto& [objFrom, propFrom, objTo, propTo] : inList) {
                             if (obj->touchedProps.contains(propTo) || propTo.empty()) {
                                 objFrom->enforceRecompute(propFrom);
+                                inputUpdated(objFrom);
                             }
                         }
                         obj->purgeTouched();
@@ -3028,6 +3045,7 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         // set all dependent objects touched to force recompute
                         for (auto inObjIt : obj->getInList()) {
                             inObjIt->enforceRecompute();
+                            inputUpdated(inObjIt);
                         }
                     }
                 }
@@ -3059,6 +3077,9 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         e.reportException();
     }
 
+    if (hasError && !d->_RecomputeLog.empty()) {
+        *hasError = true;
+    }
     tracker.checkpoint("Recompute");
 
     for (auto obj : topoSortedObjects) {
