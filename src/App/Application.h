@@ -393,6 +393,11 @@ public:
 
     // Returns if document and object recomputes should be done async.
     bool isAsyncRecomputeEnabled();
+    // True only on the GUI thread while a feature is using the document graph.
+    static bool isWaitingForRecompute();
+    // True inside a dispatched feature, including native geometry operations.
+    static bool isRecomputeWorker();
+    int runRecomputeStep(std::function<int()> step);
     bool isFineGrainedRecomputeEnabled();
     bool canRecomputeRequestOnWorker(const RecomputeRequest& req) const;
 

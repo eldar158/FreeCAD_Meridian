@@ -2888,6 +2888,51 @@ void Document::renameObjectIdentifiers(
     }
 }
 
+namespace
+{
+bool canDispatchRecompute()
+{
+    auto& app = GetApplication();
+    return MainThreadSignalConfig::hasHooks() && MainThreadSignalConfig::isMainThread()
+        && app.isAsyncRecomputeEnabled() && !Document::isAnyRestoring() && !app.isClosingAll()
+        && !Base::Sequencer().isRunning() && !Base::Sequencer().isLocked();
+}
+}  // namespace
+
+int Document::executeRecomputeStep(DocumentObject* feature, bool dispatch)
+{
+    if (!dispatch || !feature->canRecomputeOnWorker()) {
+        return _recomputeFeature(feature);
+    }
+
+    const bool wasValid = feature->isValid();
+    auto step = [this, feature] { return _recomputeFeature(feature); };
+    for (;;) {
+        int result = GetApplication().runRecomputeStep(step);
+        if (result < 0 || !Base::Sequencer().wasCanceled()) {
+            return result;
+        }
+        try {
+            Base::Sequencer().checkAbort();
+        }
+        catch (const Base::AbortException&) {
+            // An interrupted kernel call may report a generic build failure.
+            // Leave the feature pending so the next rebuild will retry it.
+            if (result > 0 && wasValid) {
+                d->clearRecomputeLog(feature);
+                feature->resetError();
+                feature->enforceRecompute();
+            }
+            throw;
+        }
+        if (result == 0) {
+            return result;
+        }
+        // The user declined cancellation after the kernel stopped early.
+        d->clearRecomputeLog(feature);
+    }
+}
+
 int Document::recompute(const std::vector<DocumentObject*>& objs,
                         bool force,
                         bool* hasError,
@@ -2895,12 +2940,8 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
 {
     ZoneScoped;
 
-    // Recompute can execute Python-backed features. Keep the GIL for the full
-    // recompute so async recompute still serializes Python execution the same
-    // way the main-thread path does, preserving compatibility with existing
-    // Python-backed objects and addons. Main-thread signal hops such as
-    // signalBeforeRecompute() temporarily release it when they need to run
-    // Python on the GUI thread to avoid deadlocks.
+    // Python-backed features and observers need the GIL. Transfer ownership
+    // during worker execution and release it around blocking GUI signal hops.
     Base::PyGILStateLocker locker;
 
     if (d->undoing || d->rollback) {
@@ -2916,6 +2957,9 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
             FC_WARN("Please reload partial document '" << Label.getValue()
                                                        << "' for recomputation.");
         }
+        return 0;
+    }
+    if (Application::isWaitingForRecompute()) {
         return 0;
     }
     if (testStatus(Document::Recomputing)) {
@@ -2972,6 +3016,10 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document");
     bool canAbort = hGrp->GetBool("CanAbortRecompute", true);
 
+    // Only the feature execution moves. Keep graph traversal, transactions,
+    // progress ownership and change propagation on the calling thread.
+    const bool dispatch = canAbort && canDispatchRecompute();
+
     tracker.checkpoint("pre-recompute & topo sort");
 
     try {
@@ -2992,7 +3040,6 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
             }
         };
         size_t idx = 0;
-        bool aborted = false;
         // maximum two passes to allow some form of dependency inversion
         for (int passes = 0; passes < 2 && idx < topoSortedObjects.size(); ++passes) {
             std::unique_ptr<Base::SequencerLauncher> seq;
@@ -3014,22 +3061,10 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                     if (passes > 0) {
                         d->clearRecomputeLog(obj);
                     }
-                    int res = _recomputeFeature(obj);
-                    while (res >= 0 && seq && seq->wasCanceled()) {
-                        // Ask the user: checkAbort() throws when the abort is confirmed
-                        // and drops the request otherwise.
-                        Base::Sequencer().checkAbort();
-                        if (seq->wasCanceled()) {
-                            // No confirmation is possible outside the GUI thread.
-                            throw Base::AbortException("User aborted");
-                        }
-                        d->clearRecomputeLog(obj);
-                        res = _recomputeFeature(obj);
-                    }
+                    int res = executeRecomputeStep(obj, dispatch);
                     if (res != 0) {
                         failed.insert(obj);
                         if (res < 0) {
-                            aborted = true;
                             passes = 2;
                             break;
                         }
@@ -3071,11 +3106,7 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                 auto obj = topoSortedObjects[i];
                 obj->setStatus(ObjectStatus::Recompute2, false);
                 if (!filter.contains(obj) && obj->isTouched()) {
-                    if (aborted) {
-                        // expected: the user stopped the recompute before this object
-                        FC_LOG(obj->getFullName() << " still touched after abort");
-                    }
-                    else if (passes > 0) {
+                    if (passes > 0) {
                         FC_ERR(obj->getFullName() << " still touched after recompute");
                     }
                     else {
@@ -3394,6 +3425,9 @@ int Document::_recomputeFeature(DocumentObject* Feat) // NOLINT
 
 bool Document::recomputeFeature(DocumentObject* feature, bool recursive)
 {
+    if (Application::isWaitingForRecompute()) {
+        return false;
+    }
     // delete recompute log
     d->clearRecomputeLog(feature);
 
@@ -3407,7 +3441,25 @@ bool Document::recomputeFeature(DocumentObject* feature, bool recursive)
         recompute({feature}, true, &hasError);
         return !hasError;
     }
-    _recomputeFeature(feature);
+    // Task panels request a single preview without walking the dependency graph.
+    // Use the same progress filter and thread rules as a full document rebuild.
+    if (!testStatus(Document::Recomputing) && !d->undoing && !d->rollback
+        && canDispatchRecompute()
+        && GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document")
+               ->GetBool("CanAbortRecompute", true)) {
+        Base::PyGILStateLocker locker;
+        Base::ObjectStatusLocker<Document::Status, Document> busy(Document::Recomputing, this);
+        Base::SequencerLauncher seq("Recompute...", 1);
+        try {
+            executeRecomputeStep(feature, true);
+        }
+        catch (const Base::AbortException&) {
+            return false;
+        }
+    }
+    else {
+        _recomputeFeature(feature);
+    }
     signalRecomputedObject(*feature);
     return feature->isValid();
 }
@@ -3592,6 +3644,9 @@ void Document::removeObject(const DocumentObject* object)
 /// Remove an object out of the document
 void Document::removeObject(const char* sName)
 {
+    if (Application::isWaitingForRecompute()) {
+        throw Base::RuntimeError("Cannot delete an object while a recompute worker is active");
+    }
     auto pos = d->objectMap.find(sName);
     if (pos == d->objectMap.end()){
         FC_MSG("Object " << sName << " already deleted in document " << getName());

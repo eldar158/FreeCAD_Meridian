@@ -92,6 +92,7 @@
 
 #include <boost/algorithm/string/predicate.hpp>
 
+#include <optional>
 #include <utility>
 
 #include <OSD_Parallel.hxx>
@@ -110,10 +111,12 @@
 #include "ProgressIndicator.h"
 #include "ShapeAnalysis_FreeBoundsFix.h"
 
+#include <App/Application.h>
 #include <App/ElementMap.h>
 #include <App/ElementNamingUtils.h>
 #include <Base/BoundBox.h>
 #include <Base/Exception.h>
+#include <Base/Interpreter.h>
 #include <Base/Sequencer.h>
 #include <Base/Tools.h>
 #include <SignalException.h>
@@ -5700,6 +5703,11 @@ TopoShape& TopoShape::makeElementShape(
         shape = static_cast<BRepPrimAPI_MakeHalfSpace&>(mkShape).Solid();
     }
     else {
+        // Shape() may trigger a lazy native build, e.g. fillet or chamfer.
+        std::optional<Base::PyGILStateRelease> release;
+        if (App::Application::isRecomputeWorker() && PyGILState_Check()) {
+            release.emplace();
+        }
         shape = mkShape.Shape();
     }
     return makeShapeWithElementMap(shape, MapperMaker(mkShape), shapes, op, elementMapPolicy);
@@ -7617,18 +7625,13 @@ TopoShape& TopoShape::makeElementBoolean(
         FCBRepAlgoAPIHelper::setAutoFuzzy(mk.get());
     }
 #if OCC_VERSION_HEX >= 0x070600
-    {
-        // Without an enclosing operation the indicator's destruction drops the cancel
-        // request, so it has to be read while the indicator is alive.
-        Part::ProgressIndicator progress;
-        mk->Build(progress.Start());
-        if (progress.UserBreak()) {
-            FC_THROWM(Base::CADKernelError, "User aborted");
-        }
-    }
+    mk->Build(std::make_unique<Part::ProgressIndicator>()->Start());
 #else
     mk->Build();
 #endif
+    if (Base::Sequencer().wasCanceled()) {
+        FC_THROWM(Base::CADKernelError, "User aborted");
+    }
     makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
 
     if (buildShell) {

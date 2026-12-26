@@ -243,12 +243,6 @@ protected:
      * the re-implemented method.
      */
     virtual void resetData();
-    /**
-     * Reports that a nested operation makes progress. The display belongs to the
-     * outermost operation and must not be changed, but a re-implementation can
-     * handle pending input. The default implementation does nothing.
-     */
-    virtual void refresh();
 
 protected:
     // NOLINTBEGIN

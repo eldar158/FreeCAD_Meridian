@@ -26,6 +26,9 @@
  * FCBRepAlgoAPI provides a wrapper for various OCCT functions.
  */
 
+#include "PreCompiled.h"
+
+#include <optional>
 #include <FCBRepAlgoAPI_BooleanOperation.h>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
@@ -36,7 +39,10 @@
 #include <Precision.hxx>
 #include <FuzzyHelper.h>
 #include <SignalException.h>
+#include <App/Application.h>
 #include <Base/Console.h>
+#include <Base/Interpreter.h>
+#include "ProgressIndicator.h"
 
 FCBRepAlgoAPI_BooleanOperation::FCBRepAlgoAPI_BooleanOperation()
 {
@@ -98,6 +104,15 @@ void FCBRepAlgoAPIHelper::setAutoFuzzy(BRepAlgoAPI_BuilderAlgo* op)
 
 void FCBRepAlgoAPI_BooleanOperation::Build()
 {
+#if OCC_VERSION_HEX >= 0x070600
+    // Constructors and recursive compound cuts use the no-argument overload.
+    // Give each native build access to the document's cancellation flag.
+    if (App::Application::isRecomputeWorker()) {
+        Part::ProgressIndicator progress;
+        Build(progress.Start());
+        return;
+    }
+#endif
     Message_ProgressRange progressRange;
     Build(progressRange);
 }
@@ -127,6 +142,11 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
         myArguments = myOriginalArguments;
     }
     else {
+        // Do not block Python GUI callbacks while OCCT is computing.
+        std::optional<Base::PyGILStateRelease> release;
+        if (App::Application::isRecomputeWorker() && PyGILState_Check()) {
+            release.emplace();
+        }
 #if OCC_VERSION_HEX >= 0x070600
         BRepAlgoAPI_BooleanOperation::Build(progressRange);
 #else

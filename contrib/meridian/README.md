@@ -2,7 +2,7 @@
 
 Meridian starts at [FreeCAD PR #31040](https://github.com/FreeCAD/FreeCAD/pull/31040) (`dbfbc8adbfd486129dbb7c64eeaa6ed0bae7f416`, TopoNaming v2). The FreeCAD changes are in the source tree. Each backup records a snapshot of the local build. The upstream contribution fork is [eldar158/FreeCAD](https://github.com/eldar158/FreeCAD).
 
-## Changes in the December 26, 2026 build
+## Changes in the December 27, 2026 build
 
 | Area | Source |
 | --- | --- |
@@ -11,9 +11,14 @@ Meridian starts at [FreeCAD PR #31040](https://github.com/FreeCAD/FreeCAD/pull/3
 | Boolean preview and deferred Body meshing | `f4ab1b33fd` and `cfdd32cbe3` |
 | TopoNaming V2 references and edge recovery | `a2bd897299` through `d61fe8e820` |
 | Recompute after an input changes on the second pass | `26f080bcaa` |
-| Esc, nested progress and Boolean cancellation | Backport of Ladislav Michl's [FreeCAD #35069](https://github.com/FreeCAD/FreeCAD/pull/35069) with the document confirmation loop from [7292f5e2bb](https://github.com/FreeCAD/FreeCAD/commit/7292f5e2bbc2e818604f781f0dd6db21d6ac5736) |
+| Linked Part shape cache and retargeting | `e43399218b` |
+| Background recompute, previews and Esc | [Threading rules](../../src/Doc/AsyncRecompute.dox) |
 
-The installed Windows build was linked incrementally and still reports the original base revision. This repository holds the source for rebuilding. It excludes local CAD projects, build products and user profiles. The progress backport and backup preparation used AI assistance.
+F5, document rebuilds and single-feature previews run eligible steps on the recompute worker. GUI-dependent features stay on the main thread. Keep `EnableAsyncRecompute` and `CanAbortRecompute` enabled under `BaseApp/Preferences/Document`. Turning off `EnableAsyncRecompute` puts these steps back on the calling thread. Escape requests cancellation at a safe point. Some native operations can finish before they check the request.
+
+This replaces the earlier [progress backport](https://github.com/FreeCAD/FreeCAD/pull/35069). Revert the background recompute commit and rebuild to return to the previous version with the linked Part cache fix.
+
+The installed Windows build was linked incrementally and still reports the original base revision. This repository holds the source for rebuilding. It excludes local CAD projects, build products and user profiles. The background recompute changes and backup preparation used AI assistance.
 
 ## Matching the installed OCCT 8.0.1 kernel
 

@@ -210,6 +210,59 @@ class TestGuiDocument(unittest.TestCase):
         self.assertEqual(proxy.executed_thread_id, threading.get_ident())
         self.assertGreaterEqual(elapsed, 0.04)
 
+    def testMixedRecomputeKeepsGuiFeaturesOnMainThread(self):
+        params = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Document")
+        for key in ("EnableAsyncRecompute", "CanAbortRecompute"):
+            self.addCleanup(params.SetBool, key, params.GetBool(key, True))
+            params.SetBool(key, True)
+
+        gui_thread = threading.get_ident()
+        calls = []
+        serviced = threading.Event()
+        serviced_during_execution = []
+
+        class Worker:
+            def supportsAsyncRecompute(self, obj):
+                return True
+
+            def execute(self, obj):
+                calls.append((obj.Name, threading.get_ident()))
+                # Wait for a GUI event during execution, with a finite failure path.
+                serviced_during_execution.append(serviced.wait(timeout=2))
+                obj.Result = 42
+
+        class Consumer:
+            def execute(self, obj):
+                calls.append((obj.Name, threading.get_ident()))
+                obj.Result = obj.Input.Result
+
+        source = self.doc.addObject("App::FeaturePython", "Source")
+        source.addProperty("App::PropertyInteger", "Result")
+        source.Proxy = Worker()
+        consumer = self.doc.addObject("App::FeaturePython", "Consumer")
+        consumer.addProperty("App::PropertyLink", "Input")
+        consumer.addProperty("App::PropertyInteger", "Result")
+        consumer.Input = source
+        consumer.Proxy = Consumer()
+        QtCore.QTimer.singleShot(20, serviced.set)
+        self.assertEqual(self.doc.recompute(), 2)
+        self.assertEqual(serviced_during_execution, [True])
+        self.assertEqual([c[0] for c in calls], ["Source", "Consumer"])
+        self.assertNotEqual(calls[0][1], gui_thread)
+        self.assertEqual(calls[1][1], gui_thread)
+        self.assertEqual(consumer.Result, 42)
+
+        calls.clear()
+        self.assertTrue(source.recompute())
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(calls[0][1], gui_thread)
+
+        params.SetBool("EnableAsyncRecompute", False)
+        source.touch()
+        calls.clear()
+        self.doc.recompute()
+        self.assertEqual(calls[0], ("Source", gui_thread))
+
     def testSaveCommandDoesNotUseDeprecatedAPI(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             self.doc.saveAs(os.path.join(temp_dir, "TestDoc.FCStd"))

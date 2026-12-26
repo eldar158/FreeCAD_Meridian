@@ -1841,32 +1841,7 @@ bool shouldProceedAfterDependencyCycle()
         == QMessageBox::Yes;
 }
 
-void handleDocumentRecomputeResult(const std::string& documentName, App::RecomputeFailure failure)
-{
-    if (failure == App::RecomputeFailure::None) {
-        return;
-    }
-
-    if (failure != App::RecomputeFailure::DependencyCycle) {
-        return;
-    }
-
-    App::Document* document = App::GetApplication().getDocument(documentName.c_str());
-    if (!document) {
-        return;
-    }
-
-    if (!shouldProceedAfterDependencyCycle()) {
-        return;
-    }
-
-    // If the user wants to proceed, enqueue another recompute request without
-    // the cycle-check option so the document recomputes like the legacy path.
-    App::RecomputeRequest newRequest = App::RecomputeRequest::fromDocument(*document, /*force=*/true);
-    App::GetApplication().queueRecomputeRequest(newRequest);
-}
-
-void refreshDocumentSynchronously(App::Document& document)
+void refreshDocument(App::Document& document)
 {
     try {
         document.recompute({}, true, nullptr, App::Document::DepNoCycle);
@@ -1892,27 +1867,9 @@ void StdCmdRefresh::activated([[maybe_unused]] int iMsg)
     App::AutoTransaction trans((eType & NoTransaction) ? 0 : openActiveDocumentCommand("Recompute"));
     auto doc = getActiveGuiDocument()->getDocument();
 
-    App::RecomputeRequest request
-        = App::RecomputeRequest::fromDocument(*doc, true, App::Document::DepNoCycle);
-
-    if (!App::GetApplication().isAsyncRecomputeEnabled()
-        || !App::GetApplication().canRecomputeRequestOnWorker(request)) {
-        refreshDocumentSynchronously(*doc);
-        return;
-    }
-
-    request.callback = [](App::RecomputeRequest& request, App::RecomputeResult& result) {
-        // Handle the result in the UI thread.
-        QMetaObject::invokeMethod(
-            qApp,
-            [documentName = request.documentName, failure = result.failure]() {
-                handleDocumentRecomputeResult(documentName, failure);
-            },
-            Qt::QueuedConnection
-        );
-    };
-
-    App::GetApplication().queueRecomputeRequest(request);
+    // Document::recompute schedules worker-safe features individually. Keep
+    // the transaction, cycle prompt and progress indicator on the GUI thread.
+    refreshDocument(*doc);
 }
 
 bool StdCmdRefresh::isActive()

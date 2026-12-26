@@ -119,13 +119,6 @@ void SequencerBase::stopStep()
 
 bool SequencerBase::next(bool canAbort)
 {
-    if (!canAbort) {
-        // Nobody asks the user about a cancel request of an operation that cannot be
-        // aborted, so drop it instead of failing every nested operation that honors it.
-        std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
-        this->_bCanceled = false;
-    }
-
     this->nProgress++;
     float fDiv = this->nTotalSteps > 0 ? static_cast<float>(this->nTotalSteps) : 1000.0F;
     int perc = int((float(this->nProgress) * (100.0F / fDiv)));
@@ -147,9 +140,6 @@ void SequencerBase::nextStep(bool /*next*/)
 {}
 
 void SequencerBase::setProgress(size_t /*value*/)
-{}
-
-void SequencerBase::refresh()
 {}
 
 bool SequencerBase::stop()
@@ -198,11 +188,13 @@ bool SequencerBase::wasCanceled() const
 
 void SequencerBase::tryToCancel()
 {
+    std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
     this->_bCanceled = true;
 }
 
 void SequencerBase::rejectCancel()
 {
+    std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
     this->_bCanceled = false;
 }
 
@@ -213,6 +205,7 @@ int SequencerBase::progressInPercent() const
 
 void SequencerBase::resetData()
 {
+    std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
     this->_bCanceled = false;
 }
 
@@ -268,10 +261,9 @@ SequencerLauncher::~SequencerLauncher()
 void SequencerLauncher::setText(const char* pszTxt)
 {
     std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
-    if (SequencerP::_topLauncher != this) {
-        return;  // the text belongs to the enclosing operation
+    if (SequencerP::_topLauncher == this) {
+        SequencerBase::Instance().setText(pszTxt);
     }
-    SequencerBase::Instance().setText(pszTxt);
 }
 
 bool SequencerLauncher::next(bool canAbort)
@@ -286,12 +278,9 @@ bool SequencerLauncher::next(bool canAbort)
 void SequencerLauncher::setProgress(size_t pos)
 {
     std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
-    if (SequencerP::_topLauncher != this) {
-        // the position belongs to the range of the enclosing operation
-        SequencerBase::Instance().refresh();
-        return;
+    if (SequencerP::_topLauncher == this) {
+        SequencerBase::Instance().setProgress(pos);
     }
-    SequencerBase::Instance().setProgress(pos);
 }
 
 size_t SequencerLauncher::numberOfSteps() const
@@ -308,8 +297,7 @@ bool SequencerLauncher::wasCanceled() const
 void SequencerLauncher::stop()
 {
     std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
-    if (SequencerP::_topLauncher != this) {
-        return;  // the enclosing operation is still running
+    if (SequencerP::_topLauncher == this) {
+        SequencerBase::Instance().stop();
     }
-    SequencerBase::Instance().stop();
 }

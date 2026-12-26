@@ -41,6 +41,7 @@
 # include <boost/scope_exit.hpp>
 # include <chrono>
 #include <format>
+#include <future>
 # include <optional>
 # include <memory>
 # include <utility>
@@ -65,6 +66,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QSettings>
@@ -675,6 +677,10 @@ bool Application::closeDocument(const Document* doc)
 
 bool Application::closeDocument(const char* name)
 {
+    // A linked feature may be reading another document during this step.
+    if (isWaitingForRecompute()) {
+        return false;
+    }
     const std::string documentName(name);
 
     cancelRecomputeRequestsForDocument(documentName);
@@ -707,6 +713,9 @@ bool Application::closeDocument(const char* name)
 
 void Application::closeAllDocuments()
 {
+    if (isWaitingForRecompute()) {
+        return;
+    }
     Base::FlagToggler<bool> flag(_isClosingAll);
     std::map<std::string,Document*>::iterator pos;
     while((pos = DocMap.begin()) != DocMap.end())
@@ -800,6 +809,53 @@ bool Application::isRestoring() const {
 
 bool Application::isClosingAll() const {
     return _isClosingAll;
+}
+
+namespace
+{
+thread_local bool waitingForRecompute = false;
+thread_local bool executingRecomputeStep = false;
+}
+
+bool Application::isWaitingForRecompute()
+{
+    return waitingForRecompute;
+}
+
+bool Application::isRecomputeWorker()
+{
+    return executingRecomputeStep;
+}
+
+int Application::runRecomputeStep(std::function<int()> step)
+{
+    if (_stopRecomputeThread || isWaitingForRecompute() || isRecomputeWorker()) {
+        return step();
+    }
+    // Keep the calling transaction and Python return value synchronous. The
+    // GUI must continue servicing blocking main-thread signals from the model.
+    Base::FlagToggler<bool> waiting(waitingForRecompute);
+    auto task = std::make_shared<std::packaged_task<int()>>([step = std::move(step)] {
+        Base::PyGILStateLocker lock;
+        Base::FlagToggler<bool> executing(executingRecomputeStep);
+        return step();
+    });
+    auto result = task->get_future();
+    {
+        Base::PyGILStateRelease release;
+        // A request without a target performs only its callback, serialized
+        // with ordinary document requests on the existing recompute worker.
+        RecomputeRequest request;
+        request.callback = [task](RecomputeRequest&, RecomputeResult&) {
+            (*task)();
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [] {}, Qt::QueuedConnection);
+        };
+        queueRecomputeRequest(std::move(request));
+        while (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents);
+        }
+    }
+    return result.get();
 }
 
 bool Application::isAsyncRecomputeEnabled()

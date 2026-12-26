@@ -1430,6 +1430,9 @@ protected:
      */
     int _recomputeFeature(DocumentObject* Feat);
 
+    /// Execute one feature and handle cancellation on the calling thread.
+    int executeRecomputeStep(DocumentObject* feature, bool dispatch);
+
     /// Clear the redos.
     void _clearRedos();
 

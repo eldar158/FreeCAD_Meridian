@@ -10,14 +10,24 @@ observe recompute-side state.
 
 \section asyncrecompute_scope Scope
 
-The current async recompute implementation is request-based. A recompute
-request may run on a worker thread when the request target is explicitly marked
-as worker-safe. Worker-safety is determined through
-App::DocumentObject::canRecomputeOnWorker().
+For GUI rebuilds, App::Document::recompute() walks the dependency graph on the
+calling thread. Each feature that needs execution is checked separately with
+App::DocumentObject::canRecomputeOnWorker(). The application runs eligible
+steps on its single recompute worker. Single-feature previews use the same
+dispatch rule. A GUI-only feature runs on the calling thread in dependency
+order, even when its input was calculated in the background.
 
-Objects that are not known to be worker-safe are expected to return false. In
-that case the recompute request falls back to the main thread instead of being
-queued to the worker.
+The call returns after the requested work completes. While the GUI is waiting
+it services events, including Escape and blocking document notifications.
+The progress event filter restricts user edits. Avoid changing the document
+from timers or other callbacks while a step is in progress. Cancellation is
+cooperative. A kernel operation may finish before the GUI can confirm abort.
+
+Worker dispatch requires GUI hooks and the Document preferences
+EnableAsyncRecompute and CanAbortRecompute. The latter enables the outer
+progress filter. Restore, shutdown and nested progress operations stay on
+the calling thread. The separate queueRecomputeRequest API still checks
+the safety of its entire target before dispatch.
 
 \section asyncrecompute_cpp Rules for C++ code
 
@@ -36,12 +46,13 @@ queued to the worker.
 
 \section asyncrecompute_python Rules for Python-backed objects
 
-Python-backed features may execute from the recompute worker. The GIL is kept
-for the duration of document recompute so Python execution stays serialized, but
-that does not make GUI access worker-safe.
+The GUI releases the GIL while waiting. The worker acquires it for each
+feature. Native Boolean builds and lazy shape construction may release the
+GIL while inside OCCT. Python execution still requires the GIL and GUI
+access still requires the main thread.
 
 - App::FeaturePython objects default to worker-unsafe and therefore stay on the
-  main thread unless they explicitly opt in.
+  main thread unless their proxy returns true from supportsAsyncRecompute(obj).
 - Python execute() implementations must not access Qt UI or FreeCADGui objects
   from a worker thread.
 - Worker-thread GUI access should fail fast through the guarded FreeCADGui and
