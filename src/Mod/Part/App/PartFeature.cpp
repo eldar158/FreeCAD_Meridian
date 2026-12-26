@@ -1677,11 +1677,51 @@ bool differsByModifiedIndex(const std::string& before, const std::string& after)
     return changed;
 }
 
+using MappedNames = std::vector<Data::MappedName>;
+
+void collectNames(MappedNames& names, const TopoShape& shape, const TopoDS_Shape& sub)
+{
+    const auto& type = TopoShape::shapeName(sub.ShapeType());
+    const Data::IndexedName index(type.c_str(), shape.findShape(sub));
+    for (const auto& entry : shape.getElementMappedNames(index)) {
+        if (!entry.first) {
+            continue;
+        }
+        // A generated vertex can link both an indexed edge and a named
+        // sketch element. Exclude only names which are themselves indexed.
+        if (entry.first.find(Data::MAPPER_FLAG_INDEX) >= 0) {
+            const auto& parts = Data::MappedName::getDecodedMappedName(entry.first.toString());
+            if (parts.sections.empty()
+                || parts.sections.front().hasMapperFlag(Data::MAPPER_FLAG_INDEX)) {
+                continue;
+            }
+        }
+        names.push_back(entry.first);
+    }
+}
+
 struct EdgeDescription
 {
     double length;
     std::array<gp_Dir, 2> normals;
     std::optional<TopAbs_Orientation> cylinder;
+    MappedNames vertices;
+    std::array<MappedNames, 2> faces;
+
+    bool sharesCorner(const EdgeDescription& other) const
+    {
+        auto shared = [](const auto& before, const auto& after) {
+            return std::any_of(before.begin(), before.end(), [&](const auto& name) {
+                return name && std::find(after.begin(), after.end(), name) != after.end();
+            });
+        };
+        const bool aa = shared(faces[0], other.faces[0]);
+        const bool ab = shared(faces[0], other.faces[1]);
+        const bool ba = shared(faces[1], other.faces[0]);
+        const bool bb = shared(faces[1], other.faces[1]);
+        return (aa && bb) || (ab && ba)
+            || ((aa || ab || ba || bb) && shared(vertices, other.vertices));
+    }
 
     bool matches(const EdgeDescription& other) const
     {
@@ -1715,7 +1755,8 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
         if (faces.size() != 2 || faces[0].IsSame(faces[1])) {
             return {};
         }
-        EdgeDescription result {curve.LastParameter() - curve.FirstParameter(), {}, {}};
+        EdgeDescription result {};
+        result.length = curve.LastParameter() - curve.FirstParameter();
         if (result.length <= Precision::Confusion()) {
             return {};
         }
@@ -1760,6 +1801,15 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
         if (result.normals[0].IsParallel(result.normals[1], Precision::Angular())) {
             return {};
         }
+        TopoDS_Vertex first, last;
+        TopExp::Vertices(TopoDS::Edge(edge), first, last);
+        if (!first.IsNull() && !last.IsNull()) {
+            collectNames(result.vertices, shape, first);
+            collectNames(result.vertices, shape, last);
+        }
+        for (size_t i = 0; i < faces.size(); ++i) {
+            collectNames(result.faces[i], shape, faces[i]);
+        }
         return result;
     }
     catch (const Standard_Failure&) {
@@ -1792,14 +1842,29 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
         return {};
     }
 
-    const std::string before = searchName.toString();
+    const auto& previous = *old->second.edge;
+    const auto& source = searchName.getDecodedMappedName();
+    if (source.sections.empty()) {
+        return {};
+    }
+    const auto& operation = source.sections.back();
     for (const auto& candidate : shape.getElementMap()) {
         const auto [type, index] = TopoShape::shapeTypeAndIndex(candidate.index);
-        if (type != TopAbs_EDGE || !differsByModifiedIndex(before, candidate.name.toString())) {
+        if (type != TopAbs_EDGE) {
+            continue;
+        }
+        const auto& target = Data::MappedName::getDecodedMappedName(candidate.name.toString());
+        if (source.ownerTag != target.ownerTag || target.sections.empty()
+            || operation.iterationTag != target.sections.back().iterationTag
+            || operation.opCode != target.sections.back().opCode) {
             continue;
         }
         const auto edge = describeEdge(shape, shape.getSubShape(type, index, true));
-        if (edge && old->second.edge->matches(*edge)) {
+        // A Boolean may acquire a new generating face. Require the same pair
+        // of faces, or a surviving face together with a named endpoint.
+        if (edge && previous.matches(*edge)
+            && (differsByModifiedIndex(searchName.toString(), candidate.name.toString())
+                || previous.sharesCorner(*edge))) {
             if (!matches.empty() && matches.front().index != candidate.index) {
                 return {};
             }

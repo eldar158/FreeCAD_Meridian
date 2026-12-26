@@ -94,12 +94,14 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
                 f"_^;_^;4^;FUS^;{index}^;F^;0^;MOD^;_;5;CUT;0;E;0;GEN;_"
             )
 
-        def rebuild(mapping, height=12, original_name=name(1), shapes=None, sub="Edge1"):
+        def rebuild(
+            mapping, height=12, original_name=name(1), shapes=None, sub="Edge1", anchors=None
+        ):
             source = self.doc.addObject("Part::Feature", "Source")
             link = self.doc.addObject("App::FeaturePython", "Probe")
             link.addProperty("App::PropertyLinkSub", "Reference")
             original = shapes[0] if shapes else Part.makeBox(10, 11, 12)
-            original.ElementMap = {original_name: sub}
+            original.ElementMap = {original_name: sub, **(anchors or {})}
             source.Shape = original
             link.Reference = (source, [sub])
             self.doc.recompute()
@@ -127,6 +129,19 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
                 self.assertEqual(rebuild({new: "Edge13"}, original_name=old), ["?Edge1"])
         # Equal length but the opposite corner has different face normals.
         self.assertEqual(rebuild({name(0): "Edge19"}), ["?Edge1"])
+
+        # A changed source requires an independently named endpoint and face.
+        vertex = "5:g7;_;2;SKT;0;V;0;SRC;_"
+        face = "5:g8;_;2;SKT;0;F;0;SRC;_"
+        anchors = {vertex: "Vertex1", face: "Face1"}
+        changed = {name(0, "g2"): "Edge13", vertex: "Vertex9"}
+        self.assertEqual(rebuild(changed, anchors=anchors), ["?Edge1"])
+        self.assertEqual(rebuild({**changed, face: "Face7"}, anchors=anchors), ["Edge13"])
+
+        second = "5:g9;_;2;SKT;0;F;0;SRC;_"
+        pair = {face: "Face1", second: "Face3"}
+        new = {name(0, "g2"): "Edge13", face: "Face7", second: "Face9"}
+        self.assertEqual(rebuild(new, anchors=pair), ["Edge13"])
 
         # Half cylinders have two generators on the same cutting plane.
         def half(radius):
