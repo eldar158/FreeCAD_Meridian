@@ -1291,6 +1291,39 @@ class DocumentRecomputeCases(unittest.TestCase):
         self.L2 = self.Doc.addObject("App::FeatureTest", "Label_2")
         self.L3 = self.Doc.addObject("App::FeatureTest", "Label_3")
 
+    def testRecomputeUpdatedInput(self):
+        """A pass-two change should unblock only the consumer with a new input."""
+        calls = []
+
+        class Consumer:
+            def execute(self, obj):
+                calls.append(obj.Name)
+                if obj.Name == "Broken":
+                    raise RuntimeError("Independent failure")
+                if obj.Name == "Consumer" and calls.count(obj.Name) == 1:
+                    obj.Inputs[0].enforceRecompute()
+                    raise RuntimeError("Intermediate input")
+
+        def feature(name, inputs):
+            obj = self.Doc.addObject("App::FeaturePython", name)
+            obj.addProperty("App::PropertyLinkList", "Inputs")
+            obj.Inputs = inputs
+            obj.Proxy = Consumer()
+            return obj
+
+        source = feature("Source", [])
+        consumer = feature("Consumer", [source])
+        broken = feature("Broken", [])
+        feature("Result", [consumer])
+        feature("Blocked", [consumer, broken])
+        self.Doc.recompute()
+        self.assertTrue(consumer.isValid())
+        self.assertEqual(calls.count("Consumer"), 2)
+        self.assertEqual(calls.count("Result"), 1)
+        self.assertFalse(broken.isValid())
+        self.assertEqual(calls.count("Broken"), 1)
+        self.assertNotIn("Blocked", calls)
+
     def testDescent(self):
         # testing the up and downstream stuff
         FreeCAD.Console.PrintLog("def testDescent(self):Testcase not implemented\n")
