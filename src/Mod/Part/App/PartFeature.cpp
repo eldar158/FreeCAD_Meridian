@@ -1818,7 +1818,9 @@ struct EdgeDescription
     MappedNames endpoints;
     std::array<MappedNames, 2> faces;
 
-    bool sharesCorner(const EdgeDescription& other) const
+    enum class Anchor { None, Corner, Faces };
+
+    Anchor anchor(const EdgeDescription& other) const
     {
         auto shared = [](const auto& before, const auto& after) {
             return std::any_of(before.begin(), before.end(), [&](const auto& name) {
@@ -1829,11 +1831,16 @@ struct EdgeDescription
         const bool ab = shared(faces[0], other.faces[1]);
         const bool ba = shared(faces[1], other.faces[0]);
         const bool bb = shared(faces[1], other.faces[1]);
-        return (aa && bb) || (ab && ba)
-            || ((aa || ab || ba || bb) && shared(endpoints, other.endpoints));
+        if ((aa && bb) || (ab && ba)) {
+            return Anchor::Faces;
+        }
+        if ((aa || ab || ba || bb) && shared(endpoints, other.endpoints)) {
+            return Anchor::Corner;
+        }
+        return Anchor::None;
     }
 
-    bool matches(const EdgeDescription& other) const
+    bool matches(const EdgeDescription& other, Anchor support) const
     {
         if (type != other.type || cylinder != other.cylinder || majorArc != other.majorArc) {
             return false;
@@ -1844,13 +1851,16 @@ struct EdgeDescription
                 && normals[1].Angle(other.normals[1]) + Precision::Angular()
                     < std::min(span, other.span);
         }
-        if (std::abs(span - other.span) > Precision::Confusion()) {
+        // A line between the same two named planes can be trimmed to a
+        // different length without changing the intersection it belongs to.
+        if ((cylinder || support != Anchor::Faces)
+            && std::abs(span - other.span) > Precision::Confusion()) {
             return false;
         }
         // Recomputed sketch planes can rotate by more than Precision::Angular().
         // Bound the displacement over the edge length as well as the angle.
         constexpr double maxNormalAngle = 1e-7;  // radians
-        const double tolerance = std::min(maxNormalAngle, Precision::Confusion() / span);
+        const double tolerance = std::min(maxNormalAngle, Precision::Confusion() / std::max(span, other.span));
         auto same = [&](size_t i, size_t j) {
             return normals[i].IsEqual(other.normals[j], tolerance);
         };
@@ -2146,8 +2156,12 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
         const auto edge = describeEdge(shape, shape.getSubShape(type, index, true));
         // A Boolean may acquire a new generating face. Require the same pair
         // of faces, or a surviving face together with evidence from the endpoints.
-        if (edge && previous.matches(*edge)
-            && (previous.sharesCorner(*edge)
+        if (!edge) {
+            continue;
+        }
+        const auto support = previous.anchor(*edge);
+        if (previous.matches(*edge, support)
+            && (support != EdgeDescription::Anchor::None
                 || (previous.type == GeomAbs_Line
                     && differsByModifiedIndex(searchName.toString(), candidate.name.toString())))) {
             if (!matches.empty() && matches.front().index != candidate.index) {

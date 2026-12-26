@@ -142,6 +142,11 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
         pair = {face: "Face1", second: "Face3"}
         new = {name(0, "g2"): "Edge13", face: "Face7", second: "Face9"}
         self.assertEqual(rebuild(new, anchors=pair), ["Edge13"])
+        # A changing length is safe only at the same named intersection.
+        self.assertEqual(rebuild(new, height=13, anchors=pair), ["Edge13"])
+        self.assertEqual(
+            rebuild({**changed, face: "Face7"}, height=13, anchors=anchors), ["?Edge1"]
+        )
         generated = {key.replace("MOD", "GEN"): value for key, value in new.items()}
         self.assertEqual(
             rebuild(generated, original_name=name(1).replace("MOD", "GEN"), anchors=pair),
