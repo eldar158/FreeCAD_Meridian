@@ -22,6 +22,41 @@ class RegressionTests(unittest.TestCase):
         self.Doc = newDocument("PartRegressionTest." + self._testMethodName)
         self.KeepTestDoc = False
 
+    def test_linked_part_shape_after_child_change(self):
+        """A link can be queried before its containing document recomputes."""
+        group = self.Doc.addObject("App::Part", "Group")
+        child = group.newObject("Part::Feature", "Child")
+        child.Shape = Part.makeBox(2, 3, 4)
+        link = self.Doc.addObject("App::Link", "Link")
+        link.LinkedObject = group
+        self.Doc.recompute()
+        self.assertAlmostEqual(Part.getShape(link).Volume, 24)
+
+        child.Shape = Part.makeBox(2, 3, 5)
+        self.assertAlmostEqual(Part.getShape(link).Volume, 30)
+        self.assertAlmostEqual(Part.getShape(group).Volume, 30)
+
+    def test_linked_part_retarget_through_intermediate_link(self):
+        """The inner link need not have been queried separately."""
+        first = self.Doc.addObject("App::Part", "First")
+        child = first.newObject("Part::Feature", "Child")
+        child.Shape = Part.makeBox(1, 2, 3)
+        second = self.Doc.addObject("Part::Feature", "Second")
+        second.Shape = Part.makeBox(2, 2, 3)
+        inner = self.Doc.addObject("App::Link", "Inner")
+        inner.LinkedObject = first
+        outer = self.Doc.addObject("App::Link", "Outer")
+        outer.LinkedObject = inner
+        self.Doc.recompute()
+        self.assertAlmostEqual(Part.getShape(outer).Volume, 6)
+
+        child.Shape = Part.makeBox(1, 2, 4)
+        self.assertAlmostEqual(Part.getShape(outer).Volume, 8)
+        inner.LinkedObject = second
+        self.assertAlmostEqual(Part.getShape(outer).Volume, 12)
+        inner.LinkedObject = first
+        self.assertAlmostEqual(Part.getShape(outer).Volume, 8)
+
     def test_issue_4456(self):
         """
         0004456: Regression : Part.Plane.Intersect does not accept plane as argument

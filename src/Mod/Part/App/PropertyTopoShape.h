@@ -115,6 +115,9 @@ public:
 
     friend class Feature;
 
+protected:
+    void hasSetValue() override;
+
 private:
     void saveToFile(Base::Writer& writer) const;
     void loadFromFile(Base::Reader& reader);
@@ -306,12 +309,14 @@ public:
     static PropertyShapeCache* get(const App::DocumentObject* obj, bool create);
     static bool getShape(const App::DocumentObject* obj, TopoShape& shape, const char* subname = 0);
     static void setShape(const App::DocumentObject* obj, const TopoShape& shape, const char* subname = 0);
+    static void invalidateDependents(const App::DocumentObject& source);
 
 private:
     void slotChanged(const App::DocumentObject&, const App::Property& prop);
 
 private:
     std::unordered_map<std::string, TopoShape> cache;
+    fastsignals::scoped_connection connEarlyChanged;
     fastsignals::scoped_connection connChanged;
 };
 

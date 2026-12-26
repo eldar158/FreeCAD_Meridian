@@ -24,6 +24,7 @@
 
 
 #include <sstream>
+#include <unordered_set>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -38,6 +39,7 @@
 #include <App/Application.h>
 #include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <App/Link.h>
 #include <App/ObjectIdentifier.h>
 #include <Base/Console.h>
 #include <Base/Exception.h>
@@ -62,6 +64,15 @@ TYPESYSTEM_SOURCE(Part::PropertyPartShape, App::PropertyComplexGeoData)
 PropertyPartShape::PropertyPartShape() = default;
 
 PropertyPartShape::~PropertyPartShape() = default;
+
+void PropertyPartShape::hasSetValue()
+{
+    // A feature can supply geometry to a cached compound without a cache of its own.
+    if (auto* obj = freecad_cast<App::DocumentObject*>(getContainer())) {
+        PropertyShapeCache::invalidateDependents(*obj);
+    }
+    App::PropertyComplexGeoData::hasSetValue();
+}
 
 void PropertyPartShape::setValue(const TopoShape& sh)
 {
@@ -1157,9 +1168,12 @@ PropertyShapeCache* PropertyShapeCache::get(const App::DocumentObject* obj, bool
         FC_ERR("Failed to add shape cache for " << obj->getFullName());
     }
     else {
-        prop->connChanged = const_cast<App::DocumentObject*>(obj)->signalEarlyChanged.connect(
-            std::bind(&PropertyShapeCache::slotChanged, prop, sp::_1, sp::_2)
-        );
+        // touch() emits the early notification, but ordinary assignments only emit
+        // signalChanged. Keep invalidation before view updates on the touch path.
+        auto changed = std::bind(&PropertyShapeCache::slotChanged, prop, sp::_1, sp::_2);
+        auto* owner = const_cast<App::DocumentObject*>(obj);
+        prop->connEarlyChanged = owner->signalEarlyChanged.connect(changed);
+        prop->connChanged = owner->signalChanged.connect(changed);
     }
     return prop;
 }
@@ -1211,18 +1225,57 @@ void PropertyShapeCache::setShape(const App::DocumentObject* obj, const TopoShap
     if (!subname) {
         subname = "";
     }
+    // Resolving a chain can bypass its intermediate links. Observe those links
+    // too, so changing a target invalidates the outermost cached shape.
+    if (prop->cache.empty() && obj->getExtensionByType<App::LinkBaseExtension>(true)) {
+        std::unordered_set<const App::DocumentObject*> seen;
+        while (auto* target = obj->getLinkedObject(false)) {
+            if (target == obj || !target->getExtensionByType<App::LinkBaseExtension>(true)
+                || !seen.insert(target).second) {
+                break;
+            }
+            get(target, true);
+            obj = target;
+        }
+    }
     prop->cache[subname] = shape;
 }
 
-void PropertyShapeCache::slotChanged(const App::DocumentObject&, const App::Property& prop)
+void PropertyShapeCache::invalidateDependents(const App::DocumentObject& source)
+{
+    // Stop at ordinary features until their own shape changes.
+    std::unordered_set<const App::DocumentObject*> visited;
+    std::vector<const App::DocumentObject*> pending;
+    const auto* current = &source;
+    for (;;) {
+        for (auto* dependent : current->getInList()) {
+            if (!dependent || !dependent->isAttachedToDocument()) {
+                continue;
+            }
+            auto* property = get(dependent, false);
+            if (property && visited.insert(dependent).second) {
+                property->cache.clear();
+                pending.push_back(dependent);
+            }
+        }
+        if (pending.empty()) {
+            break;
+        }
+        current = pending.back();
+        pending.pop_back();
+    }
+}
+
+void PropertyShapeCache::slotChanged(const App::DocumentObject& obj, const App::Property& prop)
 {
     auto propName = prop.getName();
     if (!propName) {
         return;
     }
     if (strcmp(propName, "Group") == 0 || strcmp(propName, "Shape") == 0
-        || strstr(propName, "Touched") != 0) {
+        || strcmp(propName, "LinkedObject") == 0 || strstr(propName, "Touched") != 0) {
         FC_LOG("clear shape cache on changed " << prop.getFullName());
         cache.clear();
+        invalidateDependents(obj);
     }
 }
