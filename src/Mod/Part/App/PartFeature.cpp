@@ -1794,7 +1794,8 @@ struct PlanarBoundary
 
 struct EdgeDescription
 {
-    double length;
+    GeomAbs_CurveType type;
+    double span;
     std::array<gp_Dir, 2> normals;
     std::optional<TopAbs_Orientation> cylinder;
     MappedNames vertices;
@@ -1817,13 +1818,22 @@ struct EdgeDescription
 
     bool matches(const EdgeDescription& other) const
     {
-        if (cylinder != other.cylinder || std::abs(length - other.length) > Precision::Confusion()) {
+        if (type != other.type || cylinder != other.cylinder) {
+            return false;
+        }
+        if (type != GeomAbs_Line) {
+            // Both radial midpoints must remain inside the other sector.
+            return normals[0].IsEqual(other.normals[0], 1e-7)
+                && normals[1].Angle(other.normals[1]) + Precision::Angular()
+                    < std::min(span, other.span);
+        }
+        if (std::abs(span - other.span) > Precision::Confusion()) {
             return false;
         }
         // Recomputed sketch planes can rotate by more than Precision::Angular().
         // Bound the displacement over the edge length as well as the angle.
         constexpr double maxNormalAngle = 1e-7;  // radians
-        const double tolerance = std::min(maxNormalAngle, Precision::Confusion() / length);
+        const double tolerance = std::min(maxNormalAngle, Precision::Confusion() / span);
         auto same = [&](size_t i, size_t j) {
             return normals[i].IsEqual(other.normals[j], tolerance);
         };
@@ -1831,8 +1841,8 @@ struct EdgeDescription
     }
 };
 
-// Compare the two sides in feature-local coordinates. A translation
-// may be large, but it must preserve the length and both sides of the corner.
+// Compare a corner in feature-local coordinates. For a straight edge span
+// represents length. For a conic it bounds the angle from its radial midpoint.
 std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS_Shape& edge)
 {
     try {
@@ -1840,7 +1850,8 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
             return {};
         }
         BRepAdaptor_Curve curve(TopoDS::Edge(edge));
-        if (curve.GetType() != GeomAbs_Line) {
+        const auto type = curve.GetType();
+        if (type != GeomAbs_Line && type != GeomAbs_Circle && type != GeomAbs_Ellipse) {
             return {};
         }
         const auto faces = shape.findAncestorsShapes(edge, TopAbs_FACE);
@@ -1848,8 +1859,9 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
             return {};
         }
         EdgeDescription result {};
-        result.length = curve.LastParameter() - curve.FirstParameter();
-        if (result.length <= Precision::Confusion()) {
+        result.type = type;
+        result.span = curve.LastParameter() - curve.FirstParameter();
+        if (result.span <= Precision::Confusion()) {
             return {};
         }
         const auto inverse = shape.getShape().Location().Transformation().Inverted();
@@ -1871,7 +1883,23 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
             }
             result.normals[planes++] = normal;
         }
-        if (cylinder) {
+        if (type != GeomAbs_Line) {
+            if (!cylinder || result.span > M_PI + Precision::Angular()) {
+                return {};
+            }
+            const gp_Vec axis(cylinder->Axis().Direction());
+            auto radial = [&](double parameter) {
+                const gp_Vec delta(cylinder->Location(), curve.Value(parameter));
+                return gp_Dir(delta - axis * delta.Dot(axis));
+            };
+            const auto mid = radial((curve.FirstParameter() + curve.LastParameter()) / 2);
+            result.normals[1] = mid;
+            result.span = std::min(
+                mid.Angle(radial(curve.FirstParameter())),
+                mid.Angle(radial(curve.LastParameter()))
+            );
+        }
+        else if (cylinder) {
             // The radius can change. Keep the side of the axis on which the
             // generator lies, so the other intersection cannot replace it.
             const gp_Dir axis = cylinder->Axis().Direction();
@@ -1998,8 +2026,9 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
         // A Boolean may acquire a new generating face. Require the same pair
         // of faces, or a surviving face together with a named endpoint.
         if (edge && previous.matches(*edge)
-            && (differsByModifiedIndex(searchName.toString(), candidate.name.toString())
-                || previous.sharesCorner(*edge))) {
+            && (previous.sharesCorner(*edge)
+                || (previous.type == GeomAbs_Line
+                    && differsByModifiedIndex(searchName.toString(), candidate.name.toString())))) {
             if (!matches.empty() && matches.front().index != candidate.index) {
                 return {};
             }

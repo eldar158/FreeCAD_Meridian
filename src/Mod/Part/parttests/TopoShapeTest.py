@@ -147,6 +147,15 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
         def half(radius):
             return Part.makeCylinder(radius, 12, App.Vector(), App.Vector(0, 0, 1), 180)
 
+        # A circular edge may grow while retaining both faces. The opposite
+        # end of the cylinder must not be accepted, even with the same names.
+        for target, number, expected in [("Edge1", 2, "Edge1"), ("Edge3", 3, "?Edge1")]:
+            mapped = {name(0): target, face: "Face1", second: f"Face{number}"}
+            refs = rebuild(
+                mapped, shapes=(half(5), half(7)), anchors={face: "Face1", second: "Face2"}
+            )
+            self.assertEqual(refs, [expected])
+
         for target, expected in [("Edge2", "Edge2"), ("Edge4", "?Edge2")]:
             refs = rebuild({name(0): target}, shapes=(half(5), half(7)), sub="Edge2")
             self.assertEqual(refs, [expected])
