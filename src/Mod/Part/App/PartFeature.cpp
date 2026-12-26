@@ -35,6 +35,7 @@
 #include <BRep_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
 #include <TopoDS_Compound.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_Fuse.h>
@@ -1946,6 +1947,93 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
         return {};
     }
 }
+
+// Only for a chamfer whose seed selects an entire tangent contour. A closed
+// wire of arcs on one cylinder can be repartitioned without changing the
+// contour. Never treat such arcs as interchangeable in sketches or links.
+struct CircularRim
+{
+    PlanarBoundary support;
+    gp_Pnt center;
+    gp_Dir radial;
+    TopAbs_Orientation orientation;
+
+    TopoDS_Shape seed(const TopoShape& shape, const TopoDS_Shape& face,
+                     const TopoDS_Shape& required = {}) const
+    {
+        const auto inverse = shape.getShape().Location().Transformation().Inverted();
+        TopoDS_Shape result;
+        for (TopExp_Explorer wires(face, TopAbs_WIRE); wires.More(); wires.Next()) {
+            const auto& wire = wires.Current();
+            if (!BRep_Tool::IsClosed(wire)) {
+                continue;
+            }
+            bool contains = required.IsNull();
+            TopoDS_Shape cylinder;
+            TopoDS_Shape closest;
+            double best = -2;
+            double sweep = 0;
+            for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+                const auto& arc = it.Current();
+                BRepAdaptor_Curve curve(TopoDS::Edge(arc));
+                if (curve.GetType() != GeomAbs_Circle
+                    || !curve.Circle().Location().Transformed(inverse).IsEqual(
+                        center, Precision::Confusion())) {
+                    sweep = 0;
+                    break;
+                }
+                const auto faces = shape.findAncestorsShapes(arc, TopAbs_FACE);
+                if (faces.size() != 2) {
+                    sweep = 0;
+                    break;
+                }
+                const auto& side = faces[0].IsSame(face) ? faces[1] : faces[0];
+                if (side.Orientation() != orientation
+                    || BRepAdaptor_Surface(TopoDS::Face(side)).GetType() != GeomAbs_Cylinder
+                    || (!cylinder.IsNull() && !cylinder.IsSame(side))) {
+                    sweep = 0;
+                    break;
+                }
+                cylinder = side;
+                contains = contains || arc.IsSame(required);
+                sweep += curve.LastParameter() - curve.FirstParameter();
+                const auto mid = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+                const double score = radial.Dot(gp_Dir(gp_Vec(center, mid.Transformed(inverse))));
+                if (score > best) {
+                    best = score;
+                    closest = arc;
+                }
+            }
+            if (contains && std::abs(sweep - 2 * M_PI) <= Precision::Confusion()) {
+                if (!result.IsNull()) {
+                    return {};
+                }
+                result = closest;
+            }
+        }
+        return result;
+    }
+
+    static std::optional<CircularRim> capture(
+        const TopoShape& shape, const TopoDS_Shape& arc, const EdgeDescription& edge
+    )
+    {
+        const auto inverse = shape.getShape().Location().Transformation().Inverted();
+        const auto circle = BRepAdaptor_Curve(TopoDS::Edge(arc)).Circle();
+        for (const auto& face : shape.findAncestorsShapes(arc, TopAbs_FACE)) {
+            auto plane = PlanarBoundary::describe(shape, face);
+            if (!plane || plane->size < 3) {
+                continue;
+            }
+            CircularRim rim {std::move(*plane), circle.Location().Transformed(inverse),
+                             edge.normals[1], *edge.cylinder};
+            if (!rim.seed(shape, face, arc).IsNull()) {
+                return rim;
+            }
+        }
+        return {};
+    }
+};
 }  // namespace
 
 struct Feature::ElementCache
@@ -1954,10 +2042,11 @@ struct Feature::ElementCache
     MappedNames aliases;
     std::optional<EdgeDescription> edge;
     std::optional<PlanarBoundary> plane;
+    std::optional<CircularRim> rim;
     mutable std::vector<std::string> names;
     mutable bool searched = false;
 
-    void capture(const TopoShape& parent, const TopoDS_Shape& sub)
+    void capture(const TopoShape& parent, const TopoDS_Shape& sub, bool contour)
     {
         try {
             collectNames(aliases, parent, sub);
@@ -1973,6 +2062,9 @@ struct Feature::ElementCache
             }
             if (sub.ShapeType() == TopAbs_EDGE) {
                 edge = describeEdge(parent, sub);
+                if (contour && edge && edge->type == GeomAbs_Circle && edge->cylinder) {
+                    rim = CircularRim::capture(parent, sub, *edge);
+                }
             }
             else {
                 plane = PlanarBoundary::describe(parent, sub);
@@ -2049,6 +2141,25 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
             if (matches.empty()) {
                 matches.push_back(candidate);
             }
+        }
+    }
+    if (matches.empty() && old->second.rim) {
+        try {
+            const auto& rim = *old->second.rim;
+            const auto face = rim.support.find(shape);
+            if (!face.IsNull()) {
+                const auto seed = rim.seed(shape, face);
+                if (!seed.IsNull()) {
+                    const Data::IndexedName index("Edge", shape.findShape(seed));
+                    auto name = shape.getMappedName(index);
+                    if (name) {
+                        matches.emplace_back(index, std::move(name));
+                    }
+                }
+            }
+        }
+        catch (const Standard_Failure&) {
+            return {};
         }
     }
     return matches;
@@ -2146,6 +2257,11 @@ void Feature::onBeforeChange(const App::Property* prop)
                     auto res = _elementCache.insert(
                         std::make_pair(std::string(element), ElementCache())
                     );
+                    const bool contour = std::strcmp(prop->getName(), "Base") == 0
+                        && prop->getContainer()->getTypeId().getName() == "PartDesign::Chamfer";
+                    if (!contour) {
+                        res.first->second.rim.reset();
+                    }
                     if (res.second) {
                         res.first->second.searched = false;
                         res.first->second.shape = propShape->getShape().getSubTopoShape(
@@ -2158,7 +2274,7 @@ void Feature::onBeforeChange(const App::Property* prop)
                             && !cached.shape.isNull()) {
                             const auto& sub = cached.shape.getShape();
                             if (sub.ShapeType() == TopAbs_EDGE || sub.ShapeType() == TopAbs_FACE) {
-                                cached.capture(oldShape, sub);
+                                cached.capture(oldShape, sub, contour);
                             }
                         }
                     }
