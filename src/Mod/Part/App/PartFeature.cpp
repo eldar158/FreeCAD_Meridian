@@ -28,11 +28,12 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
-#include <BRepAdaptor_Surface.hxx>
 #include <sstream>
 #include <Bnd_Box.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <gp_Cylinder.hxx>
 #include <TopoDS_Compound.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_Fuse.h>
 #include <Mod/Part/App/FCBRepAlgoAPI_Common.h>
@@ -1680,10 +1681,11 @@ struct EdgeDescription
 {
     double length;
     std::array<gp_Dir, 2> normals;
+    std::optional<TopAbs_Orientation> cylinder;
 
     bool matches(const EdgeDescription& other) const
     {
-        if (std::abs(length - other.length) > Precision::Confusion()) {
+        if (cylinder != other.cylinder || std::abs(length - other.length) > Precision::Confusion()) {
             return false;
         }
         // Recomputed sketch planes can rotate by more than Precision::Angular().
@@ -1693,11 +1695,11 @@ struct EdgeDescription
         auto same = [&](size_t i, size_t j) {
             return normals[i].IsEqual(other.normals[j], tolerance);
         };
-        return (same(0, 0) && same(1, 1)) || (same(0, 1) && same(1, 0));
+        return (same(0, 0) && same(1, 1)) || (!cylinder && same(0, 1) && same(1, 0));
     }
 };
 
-// Compare the two oriented planes in feature-local coordinates. A translation
+// Compare the two sides in feature-local coordinates. A translation
 // may be large, but it must preserve the length and both sides of the corner.
 std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS_Shape& edge)
 {
@@ -1713,21 +1715,47 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
         if (faces.size() != 2 || faces[0].IsSame(faces[1])) {
             return {};
         }
-        EdgeDescription result {curve.LastParameter() - curve.FirstParameter(), {}};
+        EdgeDescription result {curve.LastParameter() - curve.FirstParameter(), {}, {}};
         if (result.length <= Precision::Confusion()) {
             return {};
         }
         const auto inverse = shape.getShape().Location().Transformation().Inverted();
-        for (size_t i = 0; i < faces.size(); ++i) {
-            BRepAdaptor_Surface surface(TopoDS::Face(faces[i]));
+        std::optional<gp_Cylinder> cylinder;
+        size_t planes = 0;
+        for (const auto& face : faces) {
+            BRepAdaptor_Surface surface(TopoDS::Face(face));
+            if (surface.GetType() == GeomAbs_Cylinder && !cylinder) {
+                cylinder = surface.Cylinder();
+                result.cylinder = face.Orientation();
+                continue;
+            }
             if (surface.GetType() != GeomAbs_Plane) {
                 return {};
             }
-            auto normal = surface.Plane().Axis().Direction().Transformed(inverse);
-            if (faces[i].Orientation() == TopAbs_REVERSED) {
+            auto normal = surface.Plane().Axis().Direction();
+            if (face.Orientation() == TopAbs_REVERSED) {
                 normal.Reverse();
             }
-            result.normals[i] = normal;
+            result.normals[planes++] = normal;
+        }
+        if (cylinder) {
+            // The radius can change. Keep the side of the axis on which the
+            // generator lies, so the other intersection cannot replace it.
+            const gp_Dir axis = cylinder->Axis().Direction();
+            const auto& normal = result.normals[0];
+            if (!axis.IsNormal(normal, 1e-7)) {
+                return {};
+            }
+            auto side = axis.Crossed(normal);
+            const gp_Vec offset(cylinder->Location(), curve.Value(curve.FirstParameter()));
+            const double distance = offset.Dot(gp_Vec(side));
+            if (std::abs(distance) <= Precision::Confusion()) {
+                return {};
+            }
+            result.normals[1] = distance < 0 ? side.Reversed() : side;
+        }
+        for (auto& normal : result.normals) {
+            normal.Transform(inverse);
         }
         if (result.normals[0].IsParallel(result.normals[1], Precision::Angular())) {
             return {};

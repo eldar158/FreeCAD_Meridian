@@ -94,19 +94,19 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
                 f"_^;_^;4^;FUS^;{index}^;F^;0^;MOD^;_;5;CUT;0;E;0;GEN;_"
             )
 
-        def rebuild(mapping, height=12, original_name=name(1)):
+        def rebuild(mapping, height=12, original_name=name(1), shapes=None, sub="Edge1"):
             source = self.doc.addObject("Part::Feature", "Source")
             link = self.doc.addObject("App::FeaturePython", "Probe")
             link.addProperty("App::PropertyLinkSub", "Reference")
-            original = Part.makeBox(10, 11, 12)
-            original.ElementMap = {original_name: "Edge1"}
+            original = shapes[0] if shapes else Part.makeBox(10, 11, 12)
+            original.ElementMap = {original_name: sub}
             source.Shape = original
-            link.Reference = (source, ["Edge1"])
+            link.Reference = (source, [sub])
             self.doc.recompute()
-            self.assertEqual(link.Reference[1], ["Edge1"])
+            self.assertEqual(link.Reference[1], [sub])
 
             # Both solids have moved beyond the local vertex search radius.
-            rebuilt = Part.makeCompound(
+            rebuilt = shapes[1] if shapes else Part.makeCompound(
                 [Part.makeBox(10, 11, height, App.Vector(x, 0, 0)) for x in (50, 100)]
             )
             rebuilt.ElementMap = mapping
@@ -127,6 +127,14 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
                 self.assertEqual(rebuild({new: "Edge13"}, original_name=old), ["?Edge1"])
         # Equal length but the opposite corner has different face normals.
         self.assertEqual(rebuild({name(0): "Edge19"}), ["?Edge1"])
+
+        # Half cylinders have two generators on the same cutting plane.
+        def half(radius):
+            return Part.makeCylinder(radius, 12, App.Vector(), App.Vector(0, 0, 1), 180)
+
+        for target, expected in [("Edge2", "Edge2"), ("Edge4", "?Edge2")]:
+            refs = rebuild({name(0): target}, shapes=(half(5), half(7)), sub="Edge2")
+            self.assertEqual(refs, [expected])
 
 
     def testTopoShapeBox(self):
