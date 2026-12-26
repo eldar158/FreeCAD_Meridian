@@ -1796,6 +1796,7 @@ struct EdgeDescription
 {
     GeomAbs_CurveType type;
     double span;
+    bool majorArc = false;
     std::array<gp_Dir, 2> normals;
     std::optional<TopAbs_Orientation> cylinder;
     MappedNames vertices;
@@ -1818,7 +1819,7 @@ struct EdgeDescription
 
     bool matches(const EdgeDescription& other) const
     {
-        if (type != other.type || cylinder != other.cylinder) {
+        if (type != other.type || cylinder != other.cylinder || majorArc != other.majorArc) {
             return false;
         }
         if (type != GeomAbs_Line) {
@@ -1884,9 +1885,10 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
             result.normals[planes++] = normal;
         }
         if (type != GeomAbs_Line) {
-            if (!cylinder || result.span > M_PI + Precision::Angular()) {
+            if (!cylinder || result.span >= 2 * M_PI - Precision::Angular()) {
                 return {};
             }
+            result.majorArc = result.span > M_PI + Precision::Angular();
             const gp_Vec axis(cylinder->Axis().Direction());
             auto radial = [&](double parameter) {
                 const gp_Vec delta(cylinder->Location(), curve.Value(parameter));
@@ -1894,6 +1896,8 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
             };
             const auto mid = radial((curve.FirstParameter() + curve.LastParameter()) / 2);
             result.normals[1] = mid;
+            // For a major arc this is the smaller complementary angle.
+            // This keeps the angular test conservative near a closed circle.
             result.span = std::min(
                 mid.Angle(radial(curve.FirstParameter())),
                 mid.Angle(radial(curve.LastParameter()))
