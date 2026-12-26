@@ -1745,24 +1745,39 @@ struct PlanarBoundary
         return result;
     }
 
-    TopoDS_Shape find(const TopoShape& shape) const
+    // A single original element may have several surviving names. A split
+    // which sends those names to different elements is ambiguous.
+    static int uniqueIndex(const TopoShape& shape, const MappedNames& names, TopAbs_ShapeEnum type)
     {
+        int target = 0;
+        for (const auto& name : names) {
+            const auto index = shape.getIndexedName(name);
+            if (!index || TopoShape::shapeTypeAndIndex(index).first != type) {
+                continue;
+            }
+            if (target && target != index.getIndex()) {
+                return 0;
+            }
+            target = index.getIndex();
+        }
+        return target;
+    }
+
+    TopoDS_Shape find(const TopoShape& shape, const MappedNames& aliases = {}) const
+    {
+        // Prefer an exact surviving alias on the same side of the part.
+        if (int index = uniqueIndex(shape, aliases, TopAbs_FACE)) {
+            const auto face = shape.getSubShape(TopAbs_FACE, index, true);
+            const auto candidate = describe(shape, face, false);
+            if (candidate && candidate->normal.IsEqual(normal, 1e-7)) {
+                return face;
+            }
+        }
         // A surviving boundary edge votes for each incident face once.
         std::set<int> seen;
         std::map<int, int> votes;
-        for (const auto& aliases : boundary) {
-            int target = 0;
-            for (const auto& name : aliases) {
-                const auto index = shape.getIndexedName(name);
-                if (!index || TopoShape::shapeTypeAndIndex(index).first != TopAbs_EDGE) {
-                    continue;
-                }
-                if (target && target != index.getIndex()) {
-                    target = 0;  // aliases now refer to different edges
-                    break;
-                }
-                target = index.getIndex();
-            }
+        for (const auto& names : boundary) {
+            const int target = uniqueIndex(shape, names, TopAbs_EDGE);
             if (!target || !seen.insert(target).second) {
                 continue;
             }
@@ -2094,7 +2109,7 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
 
     if (old->second.plane) {
         try {
-            const auto face = old->second.plane->find(shape);
+            const auto face = old->second.plane->find(shape, old->second.aliases);
             if (!face.IsNull()) {
                 const Data::IndexedName index("Face", shape.findShape(face));
                 auto name = shape.getMappedName(index);

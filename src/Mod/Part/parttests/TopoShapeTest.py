@@ -182,12 +182,18 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
             refs = rebuild({name(0): target}, shapes=(sector(5), sector(7)), sub="Edge2")
             self.assertEqual(refs, [expected])
 
-
     def testV2PlanarBoundary(self):
-        """Require a majority across both boundaries and the same oriented side."""
+        """Recover from surviving face aliases or boundary edges on the same oriented side."""
         self.doc.HistoryAlgorithm = "V2"
-        for count, side, expected in [(3, 1, "Face1"), (2, 1, "?Face1"), (4, 2, "?Face1")]:
-            with self.subTest(count=count, side=side):
+        for count, side, aliases, expected in [
+            (3, 1, (), "Face1"),
+            (2, 1, (), "?Face1"),
+            (4, 2, (), "?Face1"),
+            (0, 1, (1, 1), "Face1"),
+            (0, 1, (1, 2), "?Face1"),
+            (0, 2, (2, 2), "?Face1"),
+        ]:
+            with self.subTest(count=count, side=side, aliases=aliases):
                 src = self.doc.addObject("Part::Feature", "Source")
                 link = self.doc.addObject("App::FeaturePython", "Probe")
                 link.addProperty("App::PropertyLinkSub", "Reference")
@@ -195,6 +201,8 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
                 def block(x, face, n, sketch):
                     box = Part.makeBox(10, 11, 12, App.Vector(x, 0, 0))
                     names = {f"1:g{sketch};_;2;FUS;0;F;0;MOD;_": f"Face{face}"}
+                    for i, target in enumerate(aliases):
+                        names[f"1:g9;_;4;PSH;{i};F;0;GEN;_"] = f"Face{target if x else 1}"
                     for i in range(n):
                         names[f"1:g{i};_;3;SKT;0;E;0;SRC;_"] = f"Edge{4 * (face - 1) + i + 1}"
                     box.ElementMap = names
