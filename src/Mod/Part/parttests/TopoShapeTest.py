@@ -193,6 +193,8 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
         for count, side, aliases, expected in [
             (3, 1, (), "Face1"),
             (2, 1, (), "?Face1"),
+            (2, 1, None, "Face1"),
+            (1, 1, None, "?Face1"),
             (4, 2, (), "?Face1"),
             (0, 1, (1, 1), "Face1"),
             (0, 1, (1, 2), "?Face1"),
@@ -206,7 +208,11 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
                 def block(x, face, n, sketch):
                     box = Part.makeBox(10, 11, 12, App.Vector(x, 0, 0))
                     names = {f"1:g{sketch};_;2;FUS;0;F;0;MOD;_": f"Face{face}"}
-                    for i, target in enumerate(aliases):
+                    if aliases is None:
+                        # Three side walls survive, even when some edges are renamed.
+                        for wall in (3, 4, 5):
+                            names[f"1:g{wall};_;4;SKT;0;F;0;SRC;_"] = f"Face{wall}"
+                    for i, target in enumerate(aliases or ()):
                         names[f"1:g9;_;4;PSH;{i};F;0;GEN;_"] = f"Face{target if x else 1}"
                     for i in range(n):
                         names[f"1:g{i};_;3;SKT;0;E;0;SRC;_"] = f"Edge{4 * (face - 1) + i + 1}"

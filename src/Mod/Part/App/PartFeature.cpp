@@ -1711,6 +1711,7 @@ struct PlanarBoundary
 {
     gp_Dir normal;
     std::vector<MappedNames> boundary;
+    std::vector<MappedNames> walls;
     int size = 0;
 
     static std::optional<PlanarBoundary> describe(
@@ -1738,9 +1739,17 @@ struct PlanarBoundary
         if (!collect) {
             return result;
         }
+        TopTools_IndexedMapOfShape adjacent;
         for (int i = 1; i <= result.size; ++i) {
             result.boundary.emplace_back();
             collectNames(result.boundary.back(), shape, edges(i));
+            for (const auto& wall : shape.findAncestorsShapes(edges(i), TopAbs_FACE)) {
+                if (!wall.IsSame(face) && !adjacent.Contains(wall)) {
+                    adjacent.Add(wall);
+                    result.walls.emplace_back();
+                    collectNames(result.walls.back(), shape, wall);
+                }
+            }
         }
         return result;
     }
@@ -1761,6 +1770,29 @@ struct PlanarBoundary
             target = index.getIndex();
         }
         return target;
+    }
+
+    // A cut may rename many intersections while retaining the walls they
+    // bound. Count each wall at most once, independently of the edge votes.
+    int sharedWalls(const TopoShape& shape, int face) const
+    {
+        std::set<int> seen;
+        int count = 0;
+        for (const auto& names : walls) {
+            const int index = uniqueIndex(shape, names, TopAbs_FACE);
+            if (!index || index == face || !seen.insert(index).second) {
+                continue;
+            }
+            const auto wall = shape.getSubShape(TopAbs_FACE, index, true);
+            for (TopExp_Explorer it(wall, TopAbs_EDGE); it.More(); it.Next()) {
+                const auto faces = shape.findAncestors(it.Current(), TopAbs_FACE);
+                if (std::find(faces.begin(), faces.end(), face) != faces.end()) {
+                    ++count;
+                    break;
+                }
+            }
+        }
+        return count;
     }
 
     TopoDS_Shape find(const TopoShape& shape, const MappedNames& aliases = {}) const
@@ -1791,18 +1823,22 @@ struct PlanarBoundary
         }
         TopoDS_Shape match;
         for (const auto& [index, count] : votes) {
-            if (count < 3 || count * 4 <= size) {
+            if (count < 2) {
                 continue;
             }
             const auto face = shape.getSubShape(TopAbs_FACE, index, true);
             const auto candidate = describe(shape, face, false);
-            if (candidate && candidate->normal.IsEqual(normal, 1e-7)
-                && count * 4 > size + candidate->size) {
-                if (!match.IsNull()) {
-                    return {};
-                }
-                match = face;
+            if (!candidate || !candidate->normal.IsEqual(normal, 1e-7)) {
+                continue;
             }
+            const int minimum = std::max(3, (size + candidate->size) / 4 + 1);
+            if (count < minimum && sharedWalls(shape, index) < minimum) {
+                continue;
+            }
+            if (!match.IsNull()) {
+                return {};
+            }
+            match = face;
         }
         return match;
     }
