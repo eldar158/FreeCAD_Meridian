@@ -83,6 +83,52 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
     def tearDown(self):
         App.closeDocument("TopoShape")
 
+    def testV2ModifiedEdgeRecovery(self):
+        """Only a unique, geometrically consistent split may replace a missing edge."""
+        self.doc.HistoryAlgorithm = "V2"
+
+        def name(index, source="g1"):
+            # A generated edge whose linked face was modified by a fuse.
+            return (
+                f"5:_;3^:{source}^;_^;2^;SKT^;0^;E^;0^;SRC^;_^|"
+                f"_^;_^;4^;FUS^;{index}^;F^;0^;MOD^;_;5;CUT;0;E;0;GEN;_"
+            )
+
+        def rebuild(mapping, height=12, original_name=name(1)):
+            source = self.doc.addObject("Part::Feature", "Source")
+            link = self.doc.addObject("App::FeaturePython", "Probe")
+            link.addProperty("App::PropertyLinkSub", "Reference")
+            original = Part.makeBox(10, 11, 12)
+            original.ElementMap = {original_name: "Edge1"}
+            source.Shape = original
+            link.Reference = (source, ["Edge1"])
+            self.doc.recompute()
+            self.assertEqual(link.Reference[1], ["Edge1"])
+
+            # Both solids have moved beyond the local vertex search radius.
+            rebuilt = Part.makeCompound(
+                [Part.makeBox(10, 11, height, App.Vector(x, 0, 0)) for x in (50, 100)]
+            )
+            rebuilt.ElementMap = mapping
+            source.Shape = rebuilt
+            self.doc.recompute()
+            return link.Reference[1]
+
+        self.assertEqual(rebuild({name(0): "Edge13"}), ["Edge13"])
+        self.assertEqual(rebuild({name(0): "Edge1", name(1): "Edge13"}), ["Edge13"])
+        self.assertEqual(rebuild({name(0): "Edge1", name(2): "Edge13"}), ["?Edge1"])
+        self.assertEqual(rebuild({name(0, "g2"): "Edge13"}), ["?Edge1"])
+        self.assertEqual(rebuild({name(0): "Edge13"}, height=13), ["?Edge1"])
+        for flag, connection in [("GEN", "_"), ("MOD", "g3")]:
+            with self.subTest(flag=flag, connection=connection):
+                old, new = (
+                    name(i).replace("MOD^;_", f"{flag}^;{connection}") for i in (1, 0)
+                )
+                self.assertEqual(rebuild({new: "Edge13"}, original_name=old), ["?Edge1"])
+        # Equal length but the opposite corner has different face normals.
+        self.assertEqual(rebuild({name(0): "Edge19"}), ["?Edge1"])
+
+
     def testTopoShapeBox(self):
         # Arrange our test TopoShape
         box2_toposhape = self.doc.Box2.Shape

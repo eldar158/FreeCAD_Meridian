@@ -23,7 +23,12 @@
  ***************************************************************************/
 
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
+#include <optional>
+#include <BRepAdaptor_Surface.hxx>
 #include <sstream>
 #include <Bnd_Box.hxx>
 #include <BRep_Builder.hxx>
@@ -375,11 +380,6 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(
     }
 
     return ret;
-}
-
-std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& searchName)
-{
-    return findSimilarNames(searchName, Shape.getShape());
 }
 
 App::ElementNamePair Feature::getExportElementName(TopoShape shape, const char* name) const
@@ -1624,12 +1624,164 @@ App::DocumentObject* Feature::getShapeOwner(const App::DocumentObject* obj, cons
     return owner;
 }
 
+namespace
+{
+// A split can be renumbered when none of the neighbouring elements disambiguate
+// its children. Allow one such ordinal to differ, including inside a linked face.
+// All other provenance, including reference IDs and connected names, must agree.
+bool differsByModifiedIndex(const std::string& before, const std::string& after)
+{
+    const auto& oldName = Data::MappedName::getDecodedMappedName(before);
+    const auto& newName = Data::MappedName::getDecodedMappedName(after);
+    if (oldName.ownerTag != newName.ownerTag || oldName.sections.size() != newName.sections.size()) {
+        return false;
+    }
+
+    bool changed = false;
+    for (size_t i = 0; i < oldName.sections.size(); ++i) {
+        const auto& a = oldName.sections[i];
+        const auto& b = newName.sections[i];
+        if (a == b) {
+            continue;
+        }
+        if (changed || a.linkedNames.size() != b.linkedNames.size()) {
+            return false;
+        }
+
+        auto adjusted = a;
+        if (a.index != b.index) {
+            if (i == 0 || !a.hasMapperFlag(Data::MAPPER_FLAG_MODIFIED)
+                || !a.connectedElements.empty() || a.opCode == Data::EMPTY_VALUE
+                || a.iterationTag == Data::EMPTY_VALUE || a.index.empty() || b.index.empty()
+                || a.index.find_first_not_of("0123456789") != std::string::npos
+                || b.index.find_first_not_of("0123456789") != std::string::npos) {
+                return false;
+            }
+            adjusted.index = b.index;
+            changed = true;
+        }
+        for (size_t j = 0; j < a.linkedNames.size(); ++j) {
+            if (a.linkedNames[j] != b.linkedNames[j]) {
+                if (changed || !differsByModifiedIndex(a.linkedNames[j], b.linkedNames[j])) {
+                    return false;
+                }
+                adjusted.linkedNames[j] = b.linkedNames[j];
+                changed = true;
+            }
+        }
+        if (!(adjusted == b)) {
+            return false;
+        }
+    }
+    return changed;
+}
+
+struct EdgeDescription
+{
+    double length;
+    std::array<gp_Dir, 2> normals;
+
+    bool matches(const EdgeDescription& other) const
+    {
+        if (std::abs(length - other.length) > Precision::Confusion()) {
+            return false;
+        }
+        // Recomputed sketch planes can rotate by more than Precision::Angular().
+        // Bound the displacement over the edge length as well as the angle.
+        constexpr double maxNormalAngle = 1e-7;  // radians
+        const double tolerance = std::min(maxNormalAngle, Precision::Confusion() / length);
+        auto same = [&](size_t i, size_t j) {
+            return normals[i].IsEqual(other.normals[j], tolerance);
+        };
+        return (same(0, 0) && same(1, 1)) || (same(0, 1) && same(1, 0));
+    }
+};
+
+// Compare the two oriented planes in feature-local coordinates. A translation
+// may be large, but it must preserve the length and both sides of the corner.
+std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS_Shape& edge)
+{
+    try {
+        if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE) {
+            return {};
+        }
+        BRepAdaptor_Curve curve(TopoDS::Edge(edge));
+        if (curve.GetType() != GeomAbs_Line) {
+            return {};
+        }
+        const auto faces = shape.findAncestorsShapes(edge, TopAbs_FACE);
+        if (faces.size() != 2 || faces[0].IsSame(faces[1])) {
+            return {};
+        }
+        EdgeDescription result {curve.LastParameter() - curve.FirstParameter(), {}};
+        if (result.length <= Precision::Confusion()) {
+            return {};
+        }
+        const auto inverse = shape.getShape().Location().Transformation().Inverted();
+        for (size_t i = 0; i < faces.size(); ++i) {
+            BRepAdaptor_Surface surface(TopoDS::Face(faces[i]));
+            if (surface.GetType() != GeomAbs_Plane) {
+                return {};
+            }
+            auto normal = surface.Plane().Axis().Direction().Transformed(inverse);
+            if (faces[i].Orientation() == TopAbs_REVERSED) {
+                normal.Reverse();
+            }
+            result.normals[i] = normal;
+        }
+        if (result.normals[0].IsParallel(result.normals[1], Precision::Angular())) {
+            return {};
+        }
+        return result;
+    }
+    catch (const Standard_Failure&) {
+        return {};
+    }
+}
+}  // namespace
+
 struct Feature::ElementCache
 {
     TopoShape shape;
+    Data::MappedName name;
+    std::optional<EdgeDescription> edge;
     mutable std::vector<std::string> names;
-    mutable bool searched;
+    mutable bool searched = false;
 };
+
+std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& searchName)
+{
+    const auto& shape = Shape.getShape();
+    auto matches = findSimilarNames(searchName, shape);
+    if (!matches.empty() || shape.getHistoryAlgorithm() != App::HistoryAlgorithm::V2) {
+        return matches;
+    }
+
+    auto old = std::find_if(_elementCache.begin(), _elementCache.end(), [&](const auto& item) {
+        return item.second.edge && item.second.name == searchName;
+    });
+    if (old == _elementCache.end()) {
+        return {};
+    }
+
+    const std::string before = searchName.toString();
+    for (const auto& candidate : shape.getElementMap()) {
+        const auto [type, index] = TopoShape::shapeTypeAndIndex(candidate.index);
+        if (type != TopAbs_EDGE || !differsByModifiedIndex(before, candidate.name.toString())) {
+            continue;
+        }
+        const auto edge = describeEdge(shape, shape.getSubShape(type, index, true));
+        if (edge && old->second.edge->matches(*edge)) {
+            if (!matches.empty() && matches.front().index != candidate.index) {
+                return {};
+            }
+            if (matches.empty()) {
+                matches.push_back(candidate);
+            }
+        }
+    }
+    return matches;
+}
 
 void Feature::registerElementCache(const std::string& prefix, PropertyPartShape* prop)
 {
@@ -1729,6 +1881,17 @@ void Feature::onBeforeChange(const App::Property* prop)
                             element + (prefix ? prefix->size() : 0),
                             true
                         );
+                        const auto& oldShape = propShape->getShape();
+                        auto& cached = res.first->second;
+                        if (!prefix && oldShape.getHistoryAlgorithm() == App::HistoryAlgorithm::V2
+                            && !cached.shape.isNull()
+                            && cached.shape.getShape().ShapeType() == TopAbs_EDGE) {
+                            auto name = oldShape.getElementName(element).name;
+                            if (name && name.find(Data::MAPPER_FLAG_MODIFIED) >= 0) {
+                                cached.edge = describeEdge(oldShape, cached.shape.getShape());
+                                cached.name = std::move(name);
+                            }
+                        }
                     }
                 }
             }
