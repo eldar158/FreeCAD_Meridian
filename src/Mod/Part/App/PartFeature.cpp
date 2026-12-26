@@ -215,7 +215,7 @@ bool Feature::doNamesMatch(Data::MappedName& name1, Data::MappedName& name2, boo
             for (const Data::DecodedMappedSection& name2Section : decodedName2.sections) {
                 if ((name1Section.iterationTag != Data::EMPTY_VALUE
                      && name2Section.iterationTag == name1Section.iterationTag)
-                    && (name1Section.opCode == Data::EMPTY_VALUE
+                    && (name1Section.opCode != Data::EMPTY_VALUE
                         && name1Section.opCode == name2Section.opCode)) {
                     entry.push_back(name2Section);
                 }

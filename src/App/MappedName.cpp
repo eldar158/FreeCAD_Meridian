@@ -51,39 +51,47 @@ int MappedName::compare(const MappedName& other) const
     ZoneScoped;
 
     const char* thisArray = data.constData();
+    bool thisArrayIsConst = true;
+
     const char* otherArray = other.data.constData();
+    bool otherArrayIsConst = true;
 
     int thisArraySize = data.size();
     int otherArraySize = other.data.size();
-    int minimumArraySize = std::min(thisArraySize, otherArraySize);
-    int comparisonValue = std::memcmp(thisArray, otherArray, minimumArraySize);
+    int minimumArraySize;
+    int comparisonValue;
 
-    if (comparisonValue != 0) {
-        return comparisonValue;
-    }
+    // An empty first buffer may still have a non-empty postfix.
+    do {
+        minimumArraySize = std::min(thisArraySize, otherArraySize);
+        comparisonValue = std::memcmp(thisArray, otherArray, minimumArraySize);
 
-    thisArray += minimumArraySize;
-    thisArraySize -= minimumArraySize;
+        if (comparisonValue > 0) {
+            return 1;
+        } else if (comparisonValue < 0) {
+            return -1;
+        }
 
-    if (!thisArraySize) {
-        thisArray = postfix.constData();
-        thisArraySize = postfix.size();
-    }
+        thisArray += minimumArraySize;
+        thisArraySize -= minimumArraySize;
 
-    otherArray += minimumArraySize;
-    otherArraySize -= minimumArraySize;
+        if (!thisArraySize && thisArrayIsConst) {
+            thisArray = postfix.constData();
+            thisArraySize = postfix.size();
+            thisArrayIsConst = false;
+        }
 
-    if (!otherArraySize) {
-        otherArray = other.postfix.constData();
-        otherArraySize = other.postfix.size();
-    }
+        otherArray += minimumArraySize;
+        otherArraySize -= minimumArraySize;
 
-    minimumArraySize = std::min(thisArraySize, otherArraySize);
-    comparisonValue = std::memcmp(thisArray, otherArray, minimumArraySize);
+        if (!otherArraySize && otherArrayIsConst) {
+            otherArray = other.postfix.constData();
+            otherArraySize = other.postfix.size();
+            otherArrayIsConst = false;
+        }
+    } while (thisArraySize && otherArraySize);
 
-    if (comparisonValue != 0) {
-        return comparisonValue;
-    } else if (thisArraySize < otherArraySize) {
+    if (thisArraySize < otherArraySize) {
         return -1;
     } else if (thisArraySize > otherArraySize) {
         return 1;
