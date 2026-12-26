@@ -1951,8 +1951,12 @@ struct Feature::ElementCache
     {
         try {
             collectNames(aliases, parent, sub);
-            if (std::none_of(aliases.begin(), aliases.end(), [](const auto& name) {
-                    return name.find(Data::MAPPER_FLAG_MODIFIED) >= 0;
+            // A cut may retain the same two named faces while its generated
+            // intersection acquires a different source after refinement.
+            const bool isEdge = sub.ShapeType() == TopAbs_EDGE;
+            if (std::none_of(aliases.begin(), aliases.end(), [isEdge](const auto& name) {
+                    return name.find(Data::MAPPER_FLAG_MODIFIED) >= 0
+                        || (isEdge && name.find(Data::MAPPER_FLAG_GENERATED) >= 0);
                 })) {
                 aliases.clear();
                 return;

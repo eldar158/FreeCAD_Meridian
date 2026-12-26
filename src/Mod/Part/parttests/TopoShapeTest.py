@@ -142,6 +142,11 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
         pair = {face: "Face1", second: "Face3"}
         new = {name(0, "g2"): "Edge13", face: "Face7", second: "Face9"}
         self.assertEqual(rebuild(new, anchors=pair), ["Edge13"])
+        generated = {key.replace("MOD", "GEN"): value for key, value in new.items()}
+        self.assertEqual(
+            rebuild(generated, original_name=name(1).replace("MOD", "GEN"), anchors=pair),
+            ["Edge13"],
+        )
 
         # Half cylinders have two generators on the same cutting plane.
         def half(radius):
