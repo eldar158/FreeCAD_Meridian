@@ -161,6 +161,15 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
             )
             self.assertEqual(refs, [expected])
 
+        left = "5:g12;_;2;SKT;0;E;0;SRC;_"
+        limits = {face: "Face1", left: "Edge2"}
+        for complete, expected in [(True, "Edge1"), (False, "?Edge1")]:
+            mapped = {name(0): "Edge1", **limits}
+            if not complete:
+                del mapped[left]
+            refs = rebuild(mapped, shapes=(sector(5), sector(7)), anchors=limits)
+            self.assertEqual(refs, [expected])
+
         for angle, expected in [(270, "Edge1"), (90, "?Edge1")]:
             refs = rebuild(
                 {name(0): "Edge1", face: "Face1", second: "Face2"},

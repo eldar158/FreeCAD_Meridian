@@ -1799,7 +1799,7 @@ struct EdgeDescription
     bool majorArc = false;
     std::array<gp_Dir, 2> normals;
     std::optional<TopAbs_Orientation> cylinder;
-    MappedNames vertices;
+    MappedNames endpoints;
     std::array<MappedNames, 2> faces;
 
     bool sharesCorner(const EdgeDescription& other) const
@@ -1814,7 +1814,7 @@ struct EdgeDescription
         const bool ba = shared(faces[1], other.faces[0]);
         const bool bb = shared(faces[1], other.faces[1]);
         return (aa && bb) || (ab && ba)
-            || ((aa || ab || ba || bb) && shared(vertices, other.vertices));
+            || ((aa || ab || ba || bb) && shared(endpoints, other.endpoints));
     }
 
     bool matches(const EdgeDescription& other) const
@@ -1925,11 +1925,17 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
         if (result.normals[0].IsParallel(result.normals[1], Precision::Angular())) {
             return {};
         }
-        TopoDS_Vertex first, last;
-        TopExp::Vertices(TopoDS::Edge(edge), first, last);
-        if (!first.IsNull() && !last.IsNull()) {
-            collectNames(result.vertices, shape, first);
-            collectNames(result.vertices, shape, last);
+        for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next()) {
+            collectNames(result.endpoints, shape, it.Current());
+            // A cut can regenerate the vertex of a conic while leaving
+            // the edge that terminates the arc intact.
+            if (type != GeomAbs_Line) {
+                for (const auto& other : shape.findAncestorsShapes(it.Current(), TopAbs_EDGE)) {
+                    if (!other.IsSame(edge)) {
+                        collectNames(result.endpoints, shape, other);
+                    }
+                }
+            }
         }
         for (size_t i = 0; i < faces.size(); ++i) {
             collectNames(result.faces[i], shape, faces[i]);
@@ -2032,7 +2038,7 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
         }
         const auto edge = describeEdge(shape, shape.getSubShape(type, index, true));
         // A Boolean may acquire a new generating face. Require the same pair
-        // of faces, or a surviving face together with a named endpoint.
+        // of faces, or a surviving face together with evidence from the endpoints.
         if (edge && previous.matches(*edge)
             && (previous.sharesCorner(*edge)
                 || (previous.type == GeomAbs_Line
