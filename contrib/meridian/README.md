@@ -1,9 +1,38 @@
 # Meridian
 
-This branch starts at [FreeCAD PR #31040](https://github.com/FreeCAD/FreeCAD/pull/31040) (`dbfbc8adbfd486129dbb7c64eeaa6ed0bae7f416`, TopoNaming v2).
-The FreeCAD changes are in the source tree. The [OCCT series](occt) contains 16 commits in six mailboxes, one per PR. Apply them in filename order to reproduce the combined kernel. The patches include the regression tests and resolve overlaps between the PRs.
+Meridian starts at [FreeCAD PR #31040](https://github.com/FreeCAD/FreeCAD/pull/31040) (`dbfbc8adbfd486129dbb7c64eeaa6ed0bae7f416`, TopoNaming v2). The FreeCAD changes are in the source tree. Each backup records a snapshot of the local build. The upstream contribution fork is [eldar158/FreeCAD](https://github.com/eldar158/FreeCAD).
 
-## Build with the patched kernel
+## Changes in the December 26, 2026 build
+
+| Area | Source |
+| --- | --- |
+| Assembly, Sketcher, links, Boolean selection and visibility | Original Meridian base through `6bbec4d1a5` |
+| Configurable Hole profiles and two-sided drilling | [Hole guide](../../src/Mod/PartDesign/HoleShapes/README.md), through `9ce002fda2` |
+| Boolean preview and deferred Body meshing | `f4ab1b33fd` and `cfdd32cbe3` |
+| TopoNaming V2 references and edge recovery | `a2bd897299` through `d61fe8e820` |
+| Recompute after an input changes on the second pass | `26f080bcaa` |
+| Esc, nested progress and Boolean cancellation | Backport of Ladislav Michl's [FreeCAD #35069](https://github.com/FreeCAD/FreeCAD/pull/35069) with the document confirmation loop from [7292f5e2bb](https://github.com/FreeCAD/FreeCAD/commit/7292f5e2bbc2e818604f781f0dd6db21d6ac5736) |
+
+The installed Windows build was linked incrementally and still reports the original base revision. This repository holds the source for rebuilding. It excludes local CAD projects, build products and user profiles. The progress backport and backup preparation used AI assistance.
+
+## Matching the installed OCCT 8.0.1 kernel
+
+The Windows build uses OCCT 8.0.1 with a customized TKFillet library. The [combined patch](occt-8.0.1/tkfillet.patch) includes the adapted code and regression tests for that version. Apply it once to a clean checkout from the FreeCAD repository root in Git Bash or a POSIX shell.
+
+```sh
+git clone --branch V8_0_1 --single-branch https://github.com/Open-Cascade-SAS/OCCT.git ../OCCT-meridian
+git -C ../OCCT-meridian rev-parse HEAD
+git -C ../OCCT-meridian apply --check "$PWD/contrib/meridian/occt-8.0.1/tkfillet.patch"
+git -C ../OCCT-meridian apply "$PWD/contrib/meridian/occt-8.0.1/tkfillet.patch"
+```
+
+The expected base is `b8f597c677811d1f9f4d8a97f5ae2825c0353a42`. Build and install OCCT in its own prefix. Follow the [FreeCAD build instructions](../../README.md) with `OpenCASCADE_DIR` pointing to the installed OCCT CMake configuration. Use the same libraries at runtime. Rebuild the FreeCAD modules together because the progress indicator layout changed.
+
+The patch was applied to the 8.0.1 sources and the 16 affected files were compared with the local kernel sources, ignoring line endings. The installed build passed automated Esc confirmation, continuation, and subsequent recompute checks. A full clean build from this repository remains unverified.
+
+## Original OCCT 8.1 development series
+
+The [original series](occt) contains 16 commits in six mailboxes, one per PR. It targets a separate OCCT development revision. Use a fresh checkout for this alternative and keep it separate from the 8.0.1 patch.
 
 From the FreeCAD repository root, use Git Bash or a POSIX shell with a fresh sibling directory for OCCT.
 

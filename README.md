@@ -1,3 +1,9 @@
+# FreeCAD Meridian
+
+This is a personal source backup of a customized [FreeCAD](https://github.com/FreeCAD/FreeCAD) build. The `main` branch follows Meridian releases independently of upstream. See the [Meridian build notes](contrib/meridian/README.md) for the FreeCAD changes, matching OCCT 8.0.1 patch and build instructions.
+
+---
+
 <a href="https://freecad.org"><img src="/src/Gui/Icons/freecad.svg" height="100px" width="100px"></a>
 
 ### Your own 3D Parametric Modeler
