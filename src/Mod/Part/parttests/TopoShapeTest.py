@@ -152,6 +152,30 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
             self.assertEqual(refs, [expected])
 
 
+    def testV2PlanarBoundary(self):
+        """Require a majority across both boundaries and the same oriented side."""
+        self.doc.HistoryAlgorithm = "V2"
+        for count, side, expected in [(3, 1, "Face1"), (2, 1, "?Face1"), (4, 2, "?Face1")]:
+            with self.subTest(count=count, side=side):
+                src = self.doc.addObject("Part::Feature", "Source")
+                link = self.doc.addObject("App::FeaturePython", "Probe")
+                link.addProperty("App::PropertyLinkSub", "Reference")
+
+                def block(x, face, n, sketch):
+                    box = Part.makeBox(10, 11, 12, App.Vector(x, 0, 0))
+                    names = {f"1:g{sketch};_;2;FUS;0;F;0;MOD;_": f"Face{face}"}
+                    for i in range(n):
+                        names[f"1:g{i};_;3;SKT;0;E;0;SRC;_"] = f"Edge{4 * (face - 1) + i + 1}"
+                    box.ElementMap = names
+                    return box
+
+                src.Shape = block(0, 1, 4, 7)
+                link.Reference = (src, ["Face1"])
+                self.doc.recompute()
+                src.Shape = block(50, side, count, 8)
+                self.doc.recompute()
+                self.assertEqual(link.Reference[1], [expected])
+
     def testTopoShapeBox(self):
         # Arrange our test TopoShape
         box2_toposhape = self.doc.Box2.Shape

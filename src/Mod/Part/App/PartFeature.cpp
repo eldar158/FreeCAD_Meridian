@@ -27,7 +27,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <Bnd_Box.hxx>
 #include <BRep_Builder.hxx>
@@ -1700,6 +1702,96 @@ void collectNames(MappedNames& names, const TopoShape& shape, const TopoDS_Shape
     }
 }
 
+// Rebuilding a Boolean can replace the generator of a planar end face.
+// Use an oriented normal and require more shared edges than unmatched
+// edges on average. This is symmetric when the new face has more cuts.
+// Count edges, not aliases. A single shared edge is not a landmark.
+struct PlanarBoundary
+{
+    gp_Dir normal;
+    std::vector<MappedNames> boundary;
+    int size = 0;
+
+    static std::optional<PlanarBoundary> describe(
+        const TopoShape& shape,
+        const TopoDS_Shape& face,
+        bool collect = true
+    )
+    {
+        if (face.IsNull() || face.ShapeType() != TopAbs_FACE) {
+            return {};
+        }
+        BRepAdaptor_Surface surface(TopoDS::Face(face));
+        if (surface.GetType() != GeomAbs_Plane) {
+            return {};
+        }
+        PlanarBoundary result;
+        result.normal = surface.Plane().Axis().Direction();
+        result.normal.Transform(shape.getShape().Location().Transformation().Inverted());
+        if (face.Orientation() == TopAbs_REVERSED) {
+            result.normal.Reverse();
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(face, TopAbs_EDGE, edges);
+        result.size = edges.Extent();
+        if (!collect) {
+            return result;
+        }
+        for (int i = 1; i <= result.size; ++i) {
+            result.boundary.emplace_back();
+            collectNames(result.boundary.back(), shape, edges(i));
+        }
+        return result;
+    }
+
+    TopoDS_Shape find(const TopoShape& shape) const
+    {
+        // A surviving boundary edge votes for each incident face once.
+        std::set<int> seen;
+        std::map<int, int> votes;
+        for (const auto& aliases : boundary) {
+            int target = 0;
+            for (const auto& name : aliases) {
+                const auto index = shape.getIndexedName(name);
+                if (!index || TopoShape::shapeTypeAndIndex(index).first != TopAbs_EDGE) {
+                    continue;
+                }
+                if (target && target != index.getIndex()) {
+                    target = 0;  // aliases now refer to different edges
+                    break;
+                }
+                target = index.getIndex();
+            }
+            if (!target || !seen.insert(target).second) {
+                continue;
+            }
+            const auto edge = shape.getSubShape(TopAbs_EDGE, target, true);
+            if (!edge.IsNull()) {
+                const auto faces = shape.findAncestors(edge, TopAbs_FACE);
+                for (int face : std::set<int>(faces.begin(), faces.end())) {
+                    ++votes[face];
+                }
+            }
+        }
+        TopoDS_Shape match;
+        for (const auto& [index, count] : votes) {
+            if (count < 3 || count * 4 <= size) {
+                continue;
+            }
+            const auto face = shape.getSubShape(TopAbs_FACE, index, true);
+            const auto candidate = describe(shape, face, false);
+            if (candidate && candidate->normal.IsEqual(normal, 1e-7)
+                && count * 4 > size + candidate->size) {
+                if (!match.IsNull()) {
+                    return {};
+                }
+                match = face;
+            }
+        }
+        return match;
+    }
+};
+
 struct EdgeDescription
 {
     double length;
@@ -1821,10 +1913,33 @@ std::optional<EdgeDescription> describeEdge(const TopoShape& shape, const TopoDS
 struct Feature::ElementCache
 {
     TopoShape shape;
-    Data::MappedName name;
+    MappedNames aliases;
     std::optional<EdgeDescription> edge;
+    std::optional<PlanarBoundary> plane;
     mutable std::vector<std::string> names;
     mutable bool searched = false;
+
+    void capture(const TopoShape& parent, const TopoDS_Shape& sub)
+    {
+        try {
+            collectNames(aliases, parent, sub);
+            if (std::none_of(aliases.begin(), aliases.end(), [](const auto& name) {
+                    return name.find(Data::MAPPER_FLAG_MODIFIED) >= 0;
+                })) {
+                aliases.clear();
+                return;
+            }
+            if (sub.ShapeType() == TopAbs_EDGE) {
+                edge = describeEdge(parent, sub);
+            }
+            else {
+                plane = PlanarBoundary::describe(parent, sub);
+            }
+        }
+        catch (const Standard_Failure&) {
+            aliases.clear();
+        }
+    }
 };
 
 std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& searchName)
@@ -1836,12 +1951,32 @@ std::vector<Data::MappedElement> Feature::findSimilarNames(Data::MappedName& sea
     }
 
     auto old = std::find_if(_elementCache.begin(), _elementCache.end(), [&](const auto& item) {
-        return item.second.edge && item.second.name == searchName;
+        const auto& aliases = item.second.aliases;
+        return std::find(aliases.begin(), aliases.end(), searchName) != aliases.end();
     });
     if (old == _elementCache.end()) {
         return {};
     }
 
+    if (old->second.plane) {
+        try {
+            const auto face = old->second.plane->find(shape);
+            if (!face.IsNull()) {
+                const Data::IndexedName index("Face", shape.findShape(face));
+                auto name = shape.getMappedName(index);
+                if (name) {
+                    matches.emplace_back(index, std::move(name));
+                }
+            }
+        }
+        catch (const Standard_Failure&) {
+            return {};
+        }
+        return matches;
+    }
+    if (!old->second.edge) {
+        return {};
+    }
     const auto& previous = *old->second.edge;
     const auto& source = searchName.getDecodedMappedName();
     if (source.sections.empty()) {
@@ -1977,12 +2112,10 @@ void Feature::onBeforeChange(const App::Property* prop)
                         const auto& oldShape = propShape->getShape();
                         auto& cached = res.first->second;
                         if (!prefix && oldShape.getHistoryAlgorithm() == App::HistoryAlgorithm::V2
-                            && !cached.shape.isNull()
-                            && cached.shape.getShape().ShapeType() == TopAbs_EDGE) {
-                            auto name = oldShape.getElementName(element).name;
-                            if (name && name.find(Data::MAPPER_FLAG_MODIFIED) >= 0) {
-                                cached.edge = describeEdge(oldShape, cached.shape.getShape());
-                                cached.name = std::move(name);
+                            && !cached.shape.isNull()) {
+                            const auto& sub = cached.shape.getShape();
+                            if (sub.ShapeType() == TopAbs_EDGE || sub.ShapeType() == TopAbs_FACE) {
+                                cached.capture(oldShape, sub);
                             }
                         }
                     }
