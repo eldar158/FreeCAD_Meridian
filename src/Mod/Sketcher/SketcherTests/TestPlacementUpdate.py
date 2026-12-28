@@ -64,6 +64,29 @@ class TestSketchPlacementUpdate(SketcherGuiTestCase):
 
         self.doc.recompute()
 
+    def test_close_without_model_changes(self):
+        import Sketcher
+
+        index = self.sketch.addConstraint(Sketcher.Constraint("DistanceX", 0, 6.0))
+        self.doc.recompute()
+        gui = FreeCADGui.ActiveDocument
+        gui.Modified = False
+        for move_label in (False, True):
+            gui.setEdit(self.sketch.Name)
+            if move_label:
+                self.sketch.setLabelDistance(index, 18)
+                self.sketch.setLabelPosition(index, 2)
+            self.assertNotIn("Touched", self.sketch.State)
+            FreeCADGui.Control.activeTaskDialog().accept()
+            self.assertFalse(gui.Modified)
+
+        gui.setEdit(self.sketch.Name)
+        self.sketch.setDatum(index, FreeCAD.Units.Quantity("8 mm"))
+        FreeCADGui.Control.activeTaskDialog().accept()
+        self.assertTrue(gui.Modified)
+        self.assertAlmostEqual(self.sketch.Geometry[0].EndPoint.x - self.sketch.Geometry[0].StartPoint.x, 8)
+        self.assertNotIn("Touched", self.sketch.State)
+
     def test_attachment_offset_updates_in_edit_mode(self):
         """
         test that changing AttachmentOffset while editing updates the transform.

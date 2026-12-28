@@ -57,6 +57,7 @@
 
 #include <Base/BaseClass.h>
 #include <Base/Console.h>
+#include <Base/Tools.h>
 #include <Base/Converter.h>
 #include <Base/ServiceProvider.h>
 #include <Base/Vector3D.h>
@@ -1429,9 +1430,11 @@ bool ViewProviderSketch::mouseButtonPressed(int Button, bool pressed, const SbVe
                         {
                             // Disable Constraints notifications for this change
                             // so that it does not trigger a solve
+                            const bool touched = obj->Constraints.isTouched();
                             bool enableNotify = obj->Constraints.enableNotify(false);
                             obj->Constraints.setValues(std::move(constraints));
                             obj->Constraints.enableNotify(enableNotify);
+                            obj->Constraints.setStatus(App::Property::Touched, touched);
                         }
 
                         preselection.PreselectConstraintSet = drag.DragConstraintSet;
@@ -4224,6 +4227,7 @@ bool ViewProviderSketch::setEdit(int ModNum)
     setGridOrientation(plm.getPosition(), plm.getRotation());
     addNodeToRoot(gridnode);
 
+    const bool wasModified = getDocument()->isModified();
     // create the container for the additional edit data
     assert(!isInEditMode());
     preselection.reset();
@@ -4297,10 +4301,6 @@ bool ViewProviderSketch::setEdit(int ModNum)
 
     Gui::Control().showDialog(sketchDlg);
 
-    // This call to the solver is needed to initialize the DoF and solve time controls
-    // The false parameter indicates that the geometry of the SketchObject shall not be updateData
-    // so as not to trigger an onChanged that would set the document as modified and trigger a
-    // recompute if we just close the sketch without touching anything.
     if (getSketchObject()->AttachmentSupport.getValue()) {
         if (!getSketchObject()->evaluateSupport())
             getSketchObject()->validateExternalLinks();
@@ -4331,7 +4331,13 @@ bool ViewProviderSketch::setEdit(int ModNum)
     // property to be updated with the solver information, including solver extensions, and triggers
     // a draw(true) via ViewProvider::UpdateData.
     try {
-        getSketchObject()->solve(true);
+        // Refresh solver extensions for drawing without marking model inputs as edited.
+        // Preserve any real changes already pending, including attachment updates.
+        Base::ObjectStatusLocker<App::ObjectStatus, App::DocumentObject> noTouch(App::NoTouch, sketch);
+        using Guard = Base::ObjectStatusLocker<App::Property::Status, App::Property>;
+        Guard geometry(App::Property::Touched, &sketch->Geometry, sketch->Geometry.isTouched());
+        Guard constraints(App::Property::Touched, &sketch->Constraints, sketch->Constraints.isTouched());
+        sketch->solve(true);
 
         // Enable solver initial solution update while dragging.
         getSketchObject()->setRecalculateInitialSolutionWhileMovingPoint(
@@ -4345,6 +4351,9 @@ bool ViewProviderSketch::setEdit(int ModNum)
     }
 
     setupActiveAndInEdit();
+    if (!wasModified && !sketch->isTouched()) {
+        getDocument()->setModified(false);
+    }
 
     return true;
 }
@@ -4550,11 +4559,9 @@ void ViewProviderSketch::unsetEdit(int ModNum)
             getObject()->restoreFromStream(sketchBackup);
             getSketchObject()->purgeTouched();
         }
-        else {
+        else if (getSketchObject()->isTouched() || getSketchObject()->mustRecompute()) {
             App::AutoTransaction trans(getDocument()->getDocument(), "Sketch recompute");
             try {
-                // and update the sketch
-                // getSketchObject()->getDocument()->recompute();
                 Gui::Command::updateActive();
             }
             catch (...) {
@@ -4571,6 +4578,7 @@ void ViewProviderSketch::unsetEdit(int ModNum)
     connectSolverUpdate.disconnect();
     connectConstraintAdded.disconnect();
 
+    const bool wasModified = getDocument()->isModified();
     unsetupActiveAndInEdit();
 
     // visibility automation
@@ -4593,6 +4601,9 @@ void ViewProviderSketch::unsetEdit(int ModNum)
             "ViewProviderSketch",
             "unsetEdit: visibility automation failed with an error: {} \n",
             e.what());
+    }
+    if (!wasModified) {
+        getDocument()->setModified(false);
     }
 }
 

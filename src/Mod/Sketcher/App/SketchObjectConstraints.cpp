@@ -377,6 +377,17 @@ int SketchObject::toggleActive(int ConstrId)
     return 0;
 }
 
+// Keep undo and redraw notifications without invalidating the sketch or its consumers.
+static void setConstraintDisplay(SketchObject& sketch, std::vector<Constraint*>&& values)
+{
+    auto& constraints = sketch.Constraints;
+    Base::ObjectStatusLocker<App::ObjectStatus, App::DocumentObject> noTouch(App::NoTouch, &sketch);
+    using Guard = Base::ObjectStatusLocker<App::Property::Status, App::Property>;
+    Guard noModify(App::Property::NoModify, &constraints);
+    Guard touched(App::Property::Touched, &constraints, constraints.isTouched());
+    constraints.setValues(std::move(values));
+}
+
 int SketchObject::setLabelPosition(int ConstrId, float value)
 {
     Base::StateLocker lock(managedoperation, true);
@@ -393,7 +404,7 @@ int SketchObject::setLabelPosition(int ConstrId, float value)
     Constraint* constNew = vals[ConstrId]->clone();
     constNew->LabelPosition = value;
     newVals[ConstrId] = constNew;
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
     solvedSketch.updateConstraints({ConstrId}, this->Constraints.getValues());
 
     return 0;
@@ -428,7 +439,7 @@ int SketchObject::setLabelDistance(int ConstrId, float value)
     Constraint* constNew = vals[ConstrId]->clone();
     constNew->LabelDistance = value;
     newVals[ConstrId] = constNew;
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
     solvedSketch.updateConstraints({ConstrId}, this->Constraints.getValues());
 
     return 0;
@@ -620,7 +631,7 @@ int SketchObject::setVirtualSpace(int ConstrId, bool isinvirtualspace)
     constNew->isInVirtualSpace = isinvirtualspace;
     newVals[ConstrId] = constNew;
 
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
     solvedSketch.updateConstraints({ConstrId}, this->Constraints.getValues());
 
     // Solver didn't actually update, but we need this to inform view provider
@@ -656,7 +667,7 @@ int SketchObject::setVirtualSpace(std::vector<int> constrIds, bool isinvirtualsp
         }
     }
 
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
     solvedSketch.updateConstraints(constrIds, this->Constraints.getValues());
 
     // Solver didn't actually update, but we need this to inform view provider
@@ -696,7 +707,7 @@ int SketchObject::toggleVirtualSpace(int ConstrId)
     constNew->isInVirtualSpace = !constNew->isInVirtualSpace;
     newVals[ConstrId] = constNew;
 
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
     solvedSketch.updateConstraints({ConstrId}, this->Constraints.getValues());
 
     // Solver didn't actually update, but we need this to inform view provider
@@ -733,7 +744,7 @@ int SketchObject::setVisibility(std::vector<int> constrIds, bool isVisible)
         }
     }
 
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
 
     // Solver didn't actually update, but we need this to inform view provider
     // to redraw
@@ -760,7 +771,7 @@ int SketchObject::setVisibility(int ConstrId, bool isVisible)
     constNew->isVisible = isVisible;
     newVals[ConstrId] = constNew;
 
-    this->Constraints.setValues(std::move(newVals));
+    setConstraintDisplay(*this, std::move(newVals));
 
     // Solver didn't actually update, but we need this to inform view provider
     // to redraw
