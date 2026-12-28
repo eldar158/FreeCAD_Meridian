@@ -728,6 +728,80 @@ diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_C2.cxx b/src/
  #ifdef OCCT_DEBUG
      std::cout << "fail 1 of 2 fillets are not on arc" << std::endl;
  #endif
+diff --git a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx
+@@ -44,6 +44,7 @@
+ #include <HatchGen_PointOnElement.hxx>
+ #include <HatchGen_PointOnHatching.hxx>
+ #include <Precision.hxx>
++#include <Standard_ConstructionError.hxx>
+ #include <Standard_NotImplemented.hxx>
+ #include <NCollection_Array1.hxx>
+ #include <NCollection_Sequence.hxx>
+@@ -768,7 +769,21 @@
+   // Cutting of tangency lines (hatching).
+   Geom2dHatch_Intersector   Inter(pitol, pitol);
+   Geom2dHatch_Hatcher       H1(Inter, tol2d, tolapp3d), H2(Inter, tol2d, tolapp3d);
+-  int                       ie;
++
++  // An edge without a pcurve still has a BRepAdaptor_Curve2d. Omitting that edge
++  // would open the trimming contour, so fail the stripe before intersecting it.
++  const auto addBoundary = [](Geom2dHatch_Hatcher&                  theHatcher,
++                              const occ::handle<Adaptor2d_Curve2d>& theBoundary) {
++    const auto aCurve = occ::down_cast<Geom2dAdaptor_Curve>(theBoundary);
++    if (aCurve.IsNull() || !aCurve->IsInitialized())
++    {
++      throw Standard_ConstructionError("ChFi3d_Builder::SplitKPart: missing boundary pcurve");
++    }
++    const auto anEdge        = occ::down_cast<BRepAdaptor_Curve2d>(theBoundary);
++    const auto anOrientation = anEdge.IsNull() ? TopAbs_FORWARD : anEdge->Edge().Orientation();
++    return theHatcher.AddElement(*aCurve, anOrientation);
++  };
++
+   occ::handle<Geom2d_Curve> C1 = Data->InterferenceOnS1().PCurveOnFace();
+   Geom2dAdaptor_Curve       ll1;
+   if (!C1.IsNull())
+@@ -776,17 +791,8 @@
+     ll1.Load(C1);
+     for (I1->Init(); I1->More(); I1->Next())
+     {
+-      occ::handle<BRepAdaptor_Curve2d> Bc = occ::down_cast<BRepAdaptor_Curve2d>(I1->Value());
+-      occ::handle<Geom2dAdaptor_Curve> Gc = occ::down_cast<Geom2dAdaptor_Curve>(I1->Value());
+-      if (Bc.IsNull())
+-      {
+-        ie = H1.AddElement(*Gc, TopAbs_FORWARD);
+-      }
+-      else
+-      {
+-        ie = H1.AddElement(*Bc, Bc->Edge().Orientation());
+-      }
+-      M1.Bind(ie, I1->Value());
++      const auto aBoundary = I1->Value();
++      M1.Bind(addBoundary(H1, aBoundary), aBoundary);
+     }
+     iH1 = H1.Trim(ll1);
+     H1.ComputeDomains(iH1);
+@@ -811,17 +817,8 @@
+     ll2.Load(C2);
+     for (I2->Init(); I2->More(); I2->Next())
+     {
+-      occ::handle<BRepAdaptor_Curve2d> Bc = occ::down_cast<BRepAdaptor_Curve2d>(I2->Value());
+-      occ::handle<Geom2dAdaptor_Curve> Gc = occ::down_cast<Geom2dAdaptor_Curve>(I2->Value());
+-      if (Bc.IsNull())
+-      {
+-        ie = H2.AddElement(*Gc, TopAbs_FORWARD);
+-      }
+-      else
+-      {
+-        ie = H2.AddElement(*Bc, Bc->Edge().Orientation());
+-      }
+-      M2.Bind(ie, I2->Value());
++      const auto aBoundary = I2->Value();
++      M2.Bind(addBoundary(H2, aBoundary), aBoundary);
+     }
+     iH2 = H2.Trim(ll2);
+     H2.ComputeDomains(iH2);
 diff --git a/src/ModelingAlgorithms/TKFillet/ChFiKPart/ChFiKPart_ComputeData_ChAsymPlnCon.cxx b/src/ModelingAlgorithms/TKFillet/ChFiKPart/ChFiKPart_ComputeData_ChAsymPlnCon.cxx
 --- a/src/ModelingAlgorithms/TKFillet/ChFiKPart/ChFiKPart_ComputeData_ChAsymPlnCon.cxx
 +++ b/src/ModelingAlgorithms/TKFillet/ChFiKPart/ChFiKPart_ComputeData_ChAsymPlnCon.cxx
@@ -1702,18 +1776,32 @@ diff --git a/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeChamfer_Te
 diff --git a/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeFillet_Test.cxx b/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeFillet_Test.cxx
 --- a/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeFillet_Test.cxx
 +++ b/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeFillet_Test.cxx
-@@ -25,6 +25,7 @@
+@@ -14,6 +14,7 @@
+ #include <cmath>
+ 
+ #include <BRep_Builder.hxx>
++#include <BRep_Tool.hxx>
+ #include <BRepAlgoAPI_BooleanOperation.hxx>
+ #include <BRepAlgoAPI_Common.hxx>
+ #include <BRepAlgoAPI_Cut.hxx>
+@@ -23,9 +24,12 @@
+ #include <BRepBuilderAPI_MakePolygon.hxx>
+ #include <BRepBuilderAPI_MakeWire.hxx>
  #include <BRepCheck_Analyzer.hxx>
++#include <BRepFilletAPI_MakeChamfer.hxx>
  #include <BRepFilletAPI_MakeFillet.hxx>
  #include <BRepGProp.hxx>
 +#include <ChFi3d.hxx>
  #include <ChFi3d_FilletShape.hxx>
++#include <BRepPrim_Cylinder.hxx>
  #include <BRepPrimAPI_MakeBox.hxx>
  #include <BRepPrimAPI_MakeCylinder.hxx>
-@@ -36,11 +37,16 @@
+ #include <BRepPrimAPI_MakePrism.hxx>
+@@ -36,11 +40,17 @@
  #include <TopExp.hxx>
  #include <TopTools_ShapeMapHasher.hxx>
  #include <gp_Ax1.hxx>
++#include <Geom2d_Curve.hxx>
 +#include <Geom2d_Line.hxx>
 +#include <Geom_BezierSurface.hxx>
 +#include <Geom_Plane.hxx>
@@ -1727,7 +1815,7 @@ diff --git a/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeFillet_Tes
  #include <NCollection_List.hxx>
  #include <NCollection_Sequence.hxx>
  #include <ShapeFix_Shape.hxx>
-@@ -54,12 +60,43 @@
+@@ -54,12 +64,68 @@
  #include <TopoDS_Wire.hxx>
  #include <gp_Ax2.hxx>
  #include <gp_Dir.hxx>
@@ -1767,6 +1855,31 @@ diff --git a/src/ModelingAlgorithms/TKFillet/GTests/BRepFilletAPI_MakeFillet_Tes
 +    ASSERT_EQ(BRep_Tool::Continuity(anEdge, aPlaneFace, aFace), GeomAbs_C0);
 +    EXPECT_EQ(ChFi3d::IsTangentFaces(anEdge, aPlaneFace, aFace), aHeight == 0.0);
 +  }
++}
++
++TEST(BRepFilletAPI_MakeFilletTest, MissingPCurveOnOppositeBoundary)
++{
++  BRepPrimAPI_MakeCylinder aMaker(10.0, 20.0);
++  const TopoDS_Shape       aShape  = aMaker.Shape();
++  BRepPrim_Cylinder&       aCyl    = aMaker.Cylinder();
++  const TopoDS_Face&       aFace   = aCyl.LateralFace();
++  const TopoDS_Edge&       aBottom = aCyl.BottomEdge();
++  BRep_Builder().UpdateEdge(aBottom,
++                            occ::handle<Geom2d_Curve>(),
++                            aFace,
++                            BRep_Tool::Tolerance(aBottom));
++  double aFirst, aLast;
++  ASSERT_TRUE(BRep_Tool::CurveOnSurface(aBottom, aFace, aFirst, aLast).IsNull());
++
++  BRepFilletAPI_MakeFillet aFillet(aShape);
++  aFillet.Add(1.0, aCyl.TopEdge());
++  aFillet.Build();
++  EXPECT_FALSE(aFillet.IsDone());
++
++  BRepFilletAPI_MakeChamfer aChamfer(aShape);
++  aChamfer.Add(1.0, aCyl.TopEdge());
++  aChamfer.Build();
++  EXPECT_FALSE(aChamfer.IsDone());
 +}
  
  TEST(BRepFilletAPI_MakeFilletTest, FilletOneEdge)
