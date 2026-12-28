@@ -164,7 +164,7 @@ App::DocumentObjectExecReturn* Thickness::execute()
 
     // If the base has no sub elements listed just return a copy of the base.
     if (subStrings.empty()) {
-        this->Shape.setValue(TopShape);
+        setDressUpResult(TopShape);
         return App::DocumentObject::StdReturn;
     }
 
@@ -270,6 +270,11 @@ App::DocumentObjectExecReturn* Thickness::execute()
     else {
         result = shapes.front();
     }
+    if (isBuildingPreview()) {
+        previewFaces(result);
+        return StdReturn;
+    }
+
     // store shape before refinement
     this->rawShape = result;
     result = refineShapeIfActive(result);

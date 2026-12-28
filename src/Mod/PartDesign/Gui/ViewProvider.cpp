@@ -216,6 +216,9 @@ TaskDlgFeatureParameters* ViewProvider::getEditDialog()
 
 void ViewProvider::unsetEdit(int ModNum)
 {
+    if (auto* feature = getObject<PartDesign::Feature>()) {
+        feature->setPreviewMode(false);
+    }
     showPreview(false);
 
     // return to the WB we were in before editing the PartDesign feature
@@ -260,6 +263,11 @@ void ViewProvider::updatePreview()
     ViewProviderPreviewExtension::updatePreview();
 
     if (auto* addSubFeature = getObject<PartDesign::FeatureAddSub>()) {
+        if (addSubFeature->isPreviewMode()) {
+            // PreviewShape already contains the tool. AddSubShape still belongs to the last OK.
+            updatePreviewShape({}, pcToolPreview);
+            return;
+        }
         // we only want to show the additional tool preview for subtractive features
         if (addSubFeature->getAddSubType() != PartDesign::FeatureAddSub::Type::Subtractive) {
             return;

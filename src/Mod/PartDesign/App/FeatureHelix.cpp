@@ -405,6 +405,10 @@ App::DocumentObjectExecReturn* Helix::execute()
             result = fixer.Solid();
         }
 
+        if (isBuildingPreview()) {
+            PreviewShape.setValue(result);
+            return StdReturn;
+        }
         AddSubShape.setValue(result);
 
         if (base.isNull()) {

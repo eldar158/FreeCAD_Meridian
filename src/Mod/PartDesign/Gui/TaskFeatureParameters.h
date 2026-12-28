@@ -44,18 +44,16 @@ class TaskPreviewParameters: public Gui::TaskView::TaskBox
 public:
     explicit TaskPreviewParameters(ViewProvider* vp, QWidget* parent = nullptr);
     ~TaskPreviewParameters() override;
+    void abortPreview();
 
 public Q_SLOTS:
     void onShowPreviewChanged(bool show);
-    void onShowFinalChanged(bool show);
 
 private:
     ViewProvider* vp;
     std::unique_ptr<Ui_TaskPreviewParameters> ui;
 
-    ParameterGrp::handle hGrp = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/Preferences/Mod/PartDesign/Preview"
-    );
+    bool cleanAtOpen;
 };
 
 /// Common functionality for feature parameter panels

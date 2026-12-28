@@ -799,6 +799,12 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             );
         }
 
+        if (isBuildingPreview()) {
+            PreviewShape.setValue(prism);
+            updateProperties();
+            return StdReturn;
+        }
+
         // store shape before refinement
         this->rawShape = prism;
         prism = refineShapeIfActive(prism);

@@ -61,7 +61,7 @@ App::DocumentObjectExecReturn* Defeaturing::execute()
     auto faces = getFaces(baseShape);
     if (faces.empty()) {
         this->positionByBaseFeature();
-        this->Shape.setValue(getSolid(baseShape));
+        setDressUpResult(getSolid(baseShape));
         return App::DocumentObject::StdReturn;
     }
 
@@ -74,6 +74,11 @@ App::DocumentObjectExecReturn* Defeaturing::execute()
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Defeaturing failed: result is null")
             );
+        }
+
+        if (isBuildingPreview()) {
+            previewDifference(res);
+            return StdReturn;
         }
 
         this->rawShape = res;
@@ -99,7 +104,11 @@ App::DocumentObjectExecReturn* Defeaturing::execute()
 
 void Defeaturing::updatePreviewShape()
 {
-    Part::TopoShape resultShape = Shape.getShape();
+    previewDifference(Shape.getShape());
+}
+
+void Defeaturing::previewDifference(TopoShape resultShape)
+{
     if (resultShape.isNull()) {
         PreviewShape.setValue(TopoDS_Shape());
         return;

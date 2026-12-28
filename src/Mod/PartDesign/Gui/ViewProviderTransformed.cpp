@@ -189,7 +189,7 @@ void ViewProviderTransformed::recomputeFeature(bool recompute)
     auto* pcTransformed = getObject<PartDesign::Transformed>();
 
     if (recompute || pcTransformed->isError() || pcTransformed->mustExecute()) {
-        pcTransformed->recomputeFeature(true);
+        pcTransformed->updatePreview();
     }
 
     updatePreview();

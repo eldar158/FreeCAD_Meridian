@@ -1930,10 +1930,23 @@ App::DocumentObjectExecReturn* Hole::executeRecipe(
         if (locations.empty()) {
             throw Base::ValueError("Select sketch points, circles or arcs for the Hole");
         }
+        if (isBuildingPreview()) {
+            continue;
+        }
         const char* maker = i == 0 ? Part::OpCodes::Fuse
             : isCombined()         ? Part::OpCodes::Cut
                                    : getBooleanMaker();
         result = applyTools(result, placed[i], locations, maker);
+    }
+    if (isBuildingPreview()) {
+        if (!placed[0].isNull() && !placed[1].isNull()) {
+            result.makeCompound({placed[0], placed[1]});
+            PreviewShape.setValue(result);
+        }
+        else {
+            PreviewShape.setValue(placed[0].isNull() ? placed[1] : placed[0]);
+        }
+        return StdReturn;
     }
     if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)
         || !isSingleSolidRuleSatisfied(result.getShape())) {
@@ -2016,7 +2029,7 @@ App::DocumentObjectExecReturn* Hole::execute()
         if (*ShapeId.getValue() || getAddSubType() == Type::Additive) {
             return executeRecipe(base, profileshape, zDir);
         }
-        if (!CutTool.getShape().isNull()) {
+        if (!isBuildingPreview() && !CutTool.getShape().isNull()) {
             CutTool.setValue(Part::TopoShape());
         }
 
@@ -2297,6 +2310,10 @@ App::DocumentObjectExecReturn* Hole::execute()
             );
         }
 
+        if (isBuildingPreview()) {
+            PreviewShape.setValue(compound);
+            return StdReturn;
+        }
         AddSubShape.setValue(compound);
         if (base.isNull()) {
             Shape.setValue(compound);

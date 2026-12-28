@@ -645,8 +645,7 @@ static void finishFeature(
     const Gui::Command* cmd,
     App::DocumentObject* feature,
     App::DocumentObject* prevSolidFeature = nullptr,
-    const bool hidePrevSolid = true,
-    const bool updateDocument = true
+    const bool hidePrevSolid = true
 )
 {
     PartDesign::Body* activeBody;
@@ -661,13 +660,6 @@ static void finishFeature(
 
     if (hidePrevSolid && prevSolidFeature) {
         FCMD_OBJ_HIDE(prevSolidFeature);
-    }
-
-    if (updateDocument) {
-        cmd->updateActive();
-    }
-    else {
-        feature->recomputeFeature();
     }
 
     auto base = dynamic_cast<PartDesign::Feature*>(feature);
@@ -1254,7 +1246,6 @@ void prepareProfileBased(Gui::Command* cmd, const std::string& which, double len
 
         // specific parameters for Pad/Pocket
         FCMD_OBJ_CMD(Feat, "Length = " << length);
-        Gui::Command::updateActive();
 
         Part::Part2DObject* sketch = dynamic_cast<Part::Part2DObject*>(profile);
 
@@ -1542,9 +1533,6 @@ void CmdPartDesignAdditivePipe::activated(int iMsg)
             return;
         }
 
-        // specific parameters for pipe
-        Gui::Command::updateActive();
-
         finishProfileBased(cmd, sketch, Feat);
     };
 
@@ -1591,9 +1579,6 @@ void CmdPartDesignSubtractivePipe::activated(int iMsg)
         if (!Feat) {
             return;
         }
-
-        // specific parameters for pipe
-        Gui::Command::updateActive();
 
         finishProfileBased(cmd, sketch, Feat);
     };
@@ -1642,9 +1627,6 @@ void CmdPartDesignAdditiveLoft::activated(int iMsg)
             return;
         }
 
-        // specific parameters for pipe
-        Gui::Command::updateActive();
-
         finishProfileBased(cmd, sketch, Feat);
     };
 
@@ -1690,9 +1672,6 @@ void CmdPartDesignSubtractiveLoft::activated(int iMsg)
         if (!Feat) {
             return;
         }
-
-        // specific parameters for pipe
-        Gui::Command::updateActive();
 
         finishProfileBased(cmd, sketch, Feat);
     };
@@ -1748,9 +1727,6 @@ void CmdPartDesignAdditiveHelix::activated(int iMsg)
             Feat->getDocument(),
             true
         );
-
-        // specific parameters for helix
-        Gui::Command::updateActive();
 
         if (sketch->isDerivedFrom<Part::Part2DObject>()) {
             FCMD_OBJ_CMD(Feat, "ReferenceAxis = (" << getObjectCmd(sketch) << ",['V_Axis'])");
@@ -1823,9 +1799,6 @@ void CmdPartDesignSubtractiveHelix::activated(int iMsg)
         if (!Feat) {
             return;
         }
-
-        // specific parameters for helix
-        Gui::Command::updateActive();
 
         if (sketch->isDerivedFrom<Part::Part2DObject>()) {
             FCMD_OBJ_CMD(Feat, "ReferenceAxis = (" << getObjectCmd(sketch) << ",['V_Axis'])");
@@ -1943,8 +1916,7 @@ void finishDressupFeature(
     const std::string& which,
     Part::Feature* base,
     const std::vector<std::string>& SubNames,
-    const bool useAllEdges,
-    const bool updateDocument = true
+    const bool useAllEdges
 )
 {
     std::ostringstream str;
@@ -1968,7 +1940,7 @@ void finishDressupFeature(
         FCMD_OBJ_CMD(Feat, "UseAllEdges = True");
     }
     Gui::Command::doCommand(cmd->Gui, "Gui.Selection.clearSelection()");
-    finishFeature(cmd, Feat, base, /* hidePreviousSolid = */ true, updateDocument);
+    finishFeature(cmd, Feat, base);
 
     App::DocumentObject* baseFeature = static_cast<PartDesign::DressUp*>(Feat)->Base.getValue();
     if (baseFeature) {
@@ -2002,7 +1974,7 @@ void makeChamferOrFillet(Gui::Command* cmd, const std::string& which)
         SubNames = std::vector<std::string>(selected.getSubNames());
     }
 
-    finishDressupFeature(cmd, which, base, SubNames, useAllEdges, !noSelection);
+    finishDressupFeature(cmd, which, base, SubNames, useAllEdges);
 }
 
 //===========================================================================
@@ -2296,11 +2268,6 @@ void prepareTransformed(
         msg += which;
         cmd->openCommand(msg.c_str());
         FCMD_OBJ_CMD(pcActiveBody, "newObject('PartDesign::" << which << "','" << FeatName << "')");
-        // FIXME: There seems to be kind of a race condition here, leading to sporadic errors like
-        // Exception (Thu Sep  6 11:52:01 2012): 'App.Document' object has no attribute 'Mirrored'
-        Gui::Command::updateActive();  // Helps to ensure that the object already exists when the
-                                       // next command comes up
-
         auto Feat = pcActiveBody->getDocument()->getObject(FeatName.c_str());
 
         if (features.empty()) {
@@ -2321,7 +2288,6 @@ void prepareTransformed(
 
         // Set the tip of the body
         FCMD_OBJ_CMD(pcActiveBody, "Tip = " << Gui::Command::getObjectCmd(Feat));
-        Gui::Command::updateActive();
     };
 
     // Get a valid original from the user
@@ -2827,15 +2793,7 @@ void CmdPartDesignMultiTransform::activated(int iMsg)
 
         Gui::Command* cmd = this;
         auto worker =
-            [cmd,
-             pcActiveBody](App::DocumentObject* Feat, std::vector<App::DocumentObject*> /*features*/) {
-                // Make sure the user isn't presented with an empty screen because no
-                // transformations are defined yet...
-                App::DocumentObject* prevSolid = pcActiveBody->Tip.getValue();
-                if (prevSolid) {
-                    Part::Feature* feat = static_cast<Part::Feature*>(prevSolid);
-                    FCMD_OBJ_CMD(Feat, "Shape = " << getObjectCmd(feat) << ".Shape");
-                }
+            [cmd](App::DocumentObject* Feat, std::vector<App::DocumentObject*> /*features*/) {
                 finishFeature(cmd, Feat);
             };
 
@@ -2921,7 +2879,7 @@ void CmdPartDesignBoolean::activated(int iMsg)
         }
     }
 
-    finishFeature(this, feature, nullptr, false, !tools.empty());
+    finishFeature(this, feature, nullptr, false);
 }
 
 bool CmdPartDesignBoolean::isActive()

@@ -120,7 +120,7 @@ App::DocumentObjectExecReturn* Draft::execute()
     // If no element is selected, then we use a copy of previous feature.
     if (SubVals.empty()) {
         this->positionByBaseFeature();
-        this->Shape.setValue(TopShape);
+        setDressUpResult(TopShape);
         return App::DocumentObject::StdReturn;
     }
 
@@ -338,7 +338,7 @@ App::DocumentObjectExecReturn* Draft::execute()
             ));
         }
 
-        this->Shape.setValue(getSolid(shape));
+        setDressUpResult(getSolid(shape));
         return App::DocumentObject::StdReturn;
     }
     catch (Standard_Failure& e) {

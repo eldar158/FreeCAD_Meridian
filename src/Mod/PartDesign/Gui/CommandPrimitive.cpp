@@ -135,7 +135,6 @@ void CmdPrimtiveCompAdditive::activated(int iMsg)
         return;
     }
     FCMD_OBJ_CMD(pcActiveBody, "addObject(" << getObjectCmd(prm) << ")");
-    Gui::Command::updateActive();
 
     auto base = prm->BaseFeature.getValue();
     FCMD_OBJ_HIDE(base);
@@ -320,7 +319,6 @@ void CmdPrimtiveCompSubtractive::activated(int iMsg)
         pcActiveBody,
         "newObject('PartDesign::Subtractive" << shapeType << "','" << FeatName << "')"
     );
-    Gui::Command::updateActive();
 
     auto Feat = pcActiveBody->getDocument()->getObject(FeatName.c_str());
     copyVisual(Feat, "ShapeAppearance", prevSolid);

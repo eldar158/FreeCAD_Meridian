@@ -75,6 +75,11 @@ public:
     App::DocumentObjectExecReturn* recompute() override;
     App::DocumentObjectExecReturn* recomputePreview() override;
 
+    /// Only task-panel previews use the tool path. An ordinary recompute always builds the solid.
+    void setPreviewMode(bool enabled);
+    bool isPreviewMode() const;
+    bool isBuildingPreview() const;
+
     short mustExecute() const override;
 
     /// Check whether the given feature is a datum feature
@@ -104,6 +109,7 @@ public:
         std::vector<int>& vertices
     ) const;
 
+    static std::vector<int> generatedFaces(const TopoShape& shape);
     virtual void updatePreviewShape();
 
     PyObject* getPyObject() override;

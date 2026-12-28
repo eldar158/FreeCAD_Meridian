@@ -39,6 +39,7 @@
 #include <Gui/Application.h>
 #include <Gui/BitmapFactory.h>
 #include <Gui/Command.h>
+#include <Gui/CommandT.h>
 #include <Gui/Selection/Selection.h>
 #include <Gui/Tools.h>
 #include <Gui/ViewProvider.h>
@@ -235,7 +236,7 @@ void TaskBooleanParameters::onSelectionChanged(const Gui::SelectionChanges& msg)
         const bool firstTool = currentTools.empty();
         boolean->addObjects({tool});
         addToolItem(*tool);
-        boolean->getDocument()->recomputeFeature(boolean);
+        boolean->updatePreview();
         ui->buttonBodyAdd->setChecked(false);
         auto* guiDocument = BooleanView->getDocument();
         guiDocument->setHide(tool->getNameInDocument());
@@ -302,7 +303,7 @@ void TaskBooleanParameters::onTypeChanged(int index)
     // Force UI update before starting heavy computation to show user's selection immediately
     QApplication::processEvents();
 
-    pcBoolean->getDocument()->recomputeFeature(pcBoolean);
+    pcBoolean->updatePreview();
 }
 
 void TaskBooleanParameters::addToolItem(const App::DocumentObject& tool)
@@ -332,7 +333,7 @@ void TaskBooleanParameters::removeTools(const QList<QListWidgetItem*>& items)
     for (auto* tool : boolean->removeObjects(tools)) {
         guiDocument->setShow(tool->getNameInDocument());
     }
-    document->recomputeFeature(boolean);
+    boolean->updatePreview();
     if (boolean->Group.getValues().empty()) {
         if (auto* base = boolean->BaseFeature.getValue()) {
             guiDocument->setShow(base->getNameInDocument());
@@ -428,7 +429,10 @@ bool TaskDlgBooleanParameters::accept()
         FCMD_OBJ_CMD(obj, "setObjects(" << buildLinkListPythonStr(tools) << ")");
         FCMD_OBJ_CMD(obj, "Type = " << obj->Type.getValue());
 
-        Gui::Command::doCommand(Gui::Command::Doc, "App.ActiveDocument.recompute()");
+        Gui::cmdAppDocument(obj->getDocument(), "recompute()");
+        if (!obj->isValid()) {
+            return false;
+        }
         Gui::Command::doCommand(Gui::Command::Gui, "Gui.activeDocument().resetEdit()");
         obj->getDocument()->commitTransaction();
     }
@@ -458,7 +462,7 @@ bool TaskDlgBooleanParameters::reject()
             }
         }
         // roll back the done things
-        doc->abortCommand();
+        preview->abortPreview();
         Gui::Command::doCommand(Gui::Command::Gui, "Gui.activeDocument().resetEdit()");
     }
 

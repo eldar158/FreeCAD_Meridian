@@ -164,6 +164,11 @@ App::DocumentObjectExecReturn* Boolean::execute()
     // Get the operation type
     std::string type = Type.getValueAsString();
 
+    if (isBuildingPreview() && type != "Common") {
+        updatePreviewShape();
+        return StdReturn;
+    }
+
     // Check the parameters
     const Part::Feature* baseFeature = this->getBaseObject(/* silent = */ true);
 
@@ -175,6 +180,9 @@ App::DocumentObjectExecReturn* Boolean::execute()
 
     std::vector<App::DocumentObject*> tools = Group.getValues();
     if (tools.empty()) {
+        if (isBuildingPreview()) {
+            PreviewShape.setValue(TopoDS_Shape());
+        }
         return App::DocumentObject::StdReturn;
     }
 
@@ -260,6 +268,10 @@ App::DocumentObjectExecReturn* Boolean::execute()
         }
     }
 
+    if (isBuildingPreview()) {
+        PreviewShape.setValue(result);
+        return StdReturn;
+    }
     result = refineShapeIfActive(result);
 
     if (!isSingleSolidRuleSatisfied(result.getShape())) {
@@ -321,7 +333,7 @@ void Boolean::updatePreviewShape()
     if (strcmp(Type.getValueAsString(), "Fuse") == 0) {
         // if there are no other shapes to fuse just return itself
         if (Group.getValues().empty()) {
-            PreviewShape.setValue(Shape.getShape());
+            PreviewShape.setValue(TopoDS_Shape());
             return;
         }
 

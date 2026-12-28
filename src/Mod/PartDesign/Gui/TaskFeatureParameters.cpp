@@ -53,13 +53,21 @@ TaskPreviewParameters::TaskPreviewParameters(ViewProvider* vp, QWidget* parent)
     , vp(vp)
     , ui(std::make_unique<Ui_TaskPreviewParameters>())
 {
-    vp->showPreviousFeature(!hGrp->GetBool("ShowFinal", false));
-    vp->showPreview(hGrp->GetBool("ShowTransparentPreview", true));
+    auto* feature = vp->getObject<PartDesign::Feature>();
+    auto* document = feature->getDocument();
+    cleanAtOpen = feature->isValid() && !feature->isTouched() && !feature->mustRecompute();
+    // A scripted setEdit can bypass the transaction normally opened by doubleClicked().
+    if (document->getBookedTransactionID() == App::NullTransaction) {
+        document->openTransaction(std::string("Edit ") + feature->Label.getValue());
+    }
+    feature->setPreviewMode(true);
+    vp->showPreviousFeature(true);
+    vp->showPreview(true);
 
     auto* proxy = new QWidget(this);
     ui->setupUi(proxy);
 
-    ui->showFinalCheckBox->setChecked(vp->isVisible());
+    ui->showFinalCheckBox->hide();
     ui->showTransparentPreviewCheckBox->setChecked(vp->isPreviewEnabled());
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
@@ -69,24 +77,12 @@ TaskPreviewParameters::TaskPreviewParameters(ViewProvider* vp, QWidget* parent)
         this,
         &TaskPreviewParameters::onShowPreviewChanged
     );
-    connect(
-        ui->showFinalCheckBox,
-        &QCheckBox::checkStateChanged,
-        this,
-        &TaskPreviewParameters::onShowFinalChanged
-    );
 #else
     connect(
         ui->showTransparentPreviewCheckBox,
         &QCheckBox::stateChanged,
         this,
         &TaskPreviewParameters::onShowPreviewChanged
-    );
-    connect(
-        ui->showFinalCheckBox,
-        &QCheckBox::stateChanged,
-        this,
-        &TaskPreviewParameters::onShowFinalChanged
     );
 #endif
 
@@ -95,9 +91,18 @@ TaskPreviewParameters::TaskPreviewParameters(ViewProvider* vp, QWidget* parent)
 
 TaskPreviewParameters::~TaskPreviewParameters() = default;
 
-void TaskPreviewParameters::onShowFinalChanged(bool show)
+void TaskPreviewParameters::abortPreview()
 {
-    vp->showPreviousFeature(!show);
+    auto* feature = vp->getObject<PartDesign::Feature>();
+    auto* document = feature->getDocument();
+    const bool restoreClean = cleanAtOpen && document->hasPendingTransaction();
+    App::DocumentObjectWeakPtrT original(feature);
+    document->abortTransaction();
+    // Restoring the parameters can touch an unchanged, previously valid solid.
+    if (restoreClean && !original.expired()) {
+        feature->purgeTouched();
+        feature->setStatus(App::Error, false);
+    }
 }
 
 void TaskPreviewParameters::onShowPreviewChanged(bool show)
@@ -171,8 +176,7 @@ void TaskFeatureParameters::recomputeFeature()
         auto* feature = getObject<PartDesign::Feature>();
         assert(feature);
 
-        feature->recomputeFeature();
-        feature->recomputePreview();
+        feature->updatePreview();
     }
 }
 
@@ -191,7 +195,6 @@ TaskDlgFeatureParameters::~TaskDlgFeatureParameters() = default;
 bool TaskDlgFeatureParameters::accept()
 {
     App::DocumentObject* feature = getObject();
-    bool isUpdateBlocked = false;
     try {
         // Iterate over parameter dialogs and apply all parameters from them
         for (QWidget* wgt : Content) {
@@ -202,7 +205,6 @@ bool TaskDlgFeatureParameters::accept()
 
             param->saveHistory();
             param->apply();
-            isUpdateBlocked |= param->isUpdateBlocked();
         }
         // Make sure the feature is what we are expecting
         // Should be fine but you never know...
@@ -210,25 +212,8 @@ bool TaskDlgFeatureParameters::accept()
             throw Base::TypeError("Bad object processed in the feature dialog.");
         }
 
-        if (isUpdateBlocked) {
-            Gui::cmdAppDocument(feature, "recompute()");
-        }
-        else {
-            // object was already computed, nothing more to do with it...
-            Gui::cmdAppDocument(feature, "purgeTouched()");
-
-            if (!feature->isValid()) {
-                throw Base::RuntimeError(getObject()->getStatusString());
-            }
-
-            // ...but touch parents to signal the change...
-            for (auto obj : feature->getInList()) {
-                obj->touch();
-            }
-            // ...and recompute them
-            Gui::cmdAppDocument(feature->getDocument(), "recompute()");
-        }
-
+        // Only OK publishes the finished shape and updates dependent features.
+        Gui::cmdAppDocument(feature->getDocument(), "recompute()");
         if (!feature->isValid()) {
             throw Base::RuntimeError(getObject()->getStatusString());
         }
@@ -297,7 +282,7 @@ bool TaskDlgFeatureParameters::reject()
     }
 
     // roll back the done things which may delete the feature
-    document->abortTransaction();
+    preview->abortPreview();
 
     // if abort command deleted the object make the previous feature visible again
     if (weakptr.expired()) {
@@ -314,7 +299,6 @@ bool TaskDlgFeatureParameters::reject()
         }
     }
 
-    Gui::cmdAppDocument(document, "recompute()");
     Gui::cmdGuiDocument(document, "resetEdit()");
 
     return true;

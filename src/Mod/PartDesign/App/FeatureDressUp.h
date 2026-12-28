@@ -69,6 +69,8 @@ public:
     void updatePreviewShape() override;
 
 protected:
+    void setDressUpResult(const TopoShape& result);
+    void previewFaces(TopoShape shape);
     void onChanged(const App::Property* prop) override;
     void onBaseFeatureRerouted(
         App::DocumentObject* oldBase,

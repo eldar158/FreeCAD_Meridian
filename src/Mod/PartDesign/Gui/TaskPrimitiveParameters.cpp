@@ -35,6 +35,7 @@
 #include <Base/UnitsApi.h>
 #include <Gui/Application.h>
 #include <Gui/Command.h>
+#include <Gui/CommandT.h>
 #include <Gui/Document.h>
 #include <Gui/InputHint.h>
 #include <Gui/MainWindow.h>
@@ -132,9 +133,6 @@ TaskBoxPrimitives::TaskBoxPrimitives(ViewProviderPrimitive* vp, QWidget* parent)
   : TaskFeatureAddSubParameters(vp, parent, primitiveTaskIconName(vp), primitiveTaskTitle(vp))
   , ui(new Ui_DlgPrimitives)
 {
-    vp->showPreview(true);
-    vp->showPreviousFeature(true);
-
     proxy = new QWidget(this);
     ui->setupUi(proxy);
 
@@ -503,7 +501,7 @@ void TaskBoxPrimitives::onBoxHeightChanged(double v)
 {
     if (auto box = getObject<PartDesign::Box>()) {
         box->Height.setValue(v);
-        box->recomputeFeature();
+        box->updatePreview();
     }
 }
 
@@ -511,7 +509,7 @@ void TaskBoxPrimitives::onBoxWidthChanged(double v)
 {
     if (auto box = getObject<PartDesign::Box>()) {
         box->Width.setValue(v);
-        box->recomputeFeature();
+        box->updatePreview();
     }
 }
 
@@ -519,7 +517,7 @@ void TaskBoxPrimitives::onBoxLengthChanged(double v)
 {
     if (auto box = getObject<PartDesign::Box>()) {
         box->Length.setValue(v);
-        box->recomputeFeature();
+        box->updatePreview();
     }
 }
 
@@ -527,7 +525,7 @@ void TaskBoxPrimitives::onCylinderAngleChanged(double v)
 {
     if (auto cyl = getObject<PartDesign::Cylinder>()) {
         cyl->Angle.setValue(v);
-        cyl->recomputeFeature();
+        cyl->updatePreview();
     }
 }
 
@@ -535,7 +533,7 @@ void TaskBoxPrimitives::onCylinderHeightChanged(double v)
 {
     if (auto cyl = getObject<PartDesign::Cylinder>()) {
         cyl->Height.setValue(v);
-        cyl->recomputeFeature();
+        cyl->updatePreview();
     }
 }
 
@@ -543,7 +541,7 @@ void TaskBoxPrimitives::onCylinderRadiusChanged(double v)
 {
     if (auto cyl = getObject<PartDesign::Cylinder>()) {
         cyl->Radius.setValue(v);
-        cyl->recomputeFeature();
+        cyl->updatePreview();
     }
 }
 
@@ -564,7 +562,7 @@ void TaskBoxPrimitives::onCylinderXSkewChanged(double v)
             }
             ui->cylinderXSkew->setValue(cyl->FirstAngle.getQuantityValue());
         }
-        cyl->recomputeFeature();
+        cyl->updatePreview();
     }
 }
 
@@ -585,7 +583,7 @@ void TaskBoxPrimitives::onCylinderYSkewChanged(double v)
             }
             ui->cylinderYSkew->setValue(cyl->SecondAngle.getQuantityValue());
         }
-        cyl->recomputeFeature();
+        cyl->updatePreview();
     }
 }
 
@@ -594,7 +592,7 @@ void TaskBoxPrimitives::onSphereAngle1Changed(double v)
     if (auto sph = getObject<PartDesign::Sphere>()) {
         ui->sphereAngle2->setMinimum(v);  // Angle1 must geometrically be <= than Angle2
         sph->Angle1.setValue(v);
-        sph->recomputeFeature();
+        sph->updatePreview();
     }
 }
 
@@ -603,7 +601,7 @@ void TaskBoxPrimitives::onSphereAngle2Changed(double v)
     if (auto sph = getObject<PartDesign::Sphere>()) {
         ui->sphereAngle1->setMaximum(v);  // Angle1 must geometrically be <= than Angle2
         sph->Angle2.setValue(v);
-        sph->recomputeFeature();
+        sph->updatePreview();
     }
 }
 
@@ -611,7 +609,7 @@ void TaskBoxPrimitives::onSphereAngle3Changed(double v)
 {
     if (auto sph = getObject<PartDesign::Sphere>()) {
         sph->Angle3.setValue(v);
-        sph->recomputeFeature();
+        sph->updatePreview();
     }
 }
 
@@ -619,7 +617,7 @@ void TaskBoxPrimitives::onSphereRadiusChanged(double v)
 {
     if (auto sph = getObject<PartDesign::Sphere>()) {
         sph->Radius.setValue(v);
-        sph->recomputeFeature();
+        sph->updatePreview();
     }
 }
 
@@ -627,7 +625,7 @@ void TaskBoxPrimitives::onConeAngleChanged(double v)
 {
     if (auto cone = getObject<PartDesign::Cone>()) {
         cone->Angle.setValue(v);
-        cone->recomputeFeature();
+        cone->updatePreview();
     }
 }
 
@@ -635,7 +633,7 @@ void TaskBoxPrimitives::onConeHeightChanged(double v)
 {
     if (auto cone = getObject<PartDesign::Cone>()) {
         cone->Height.setValue(v);
-        cone->recomputeFeature();
+        cone->updatePreview();
     }
 }
 
@@ -643,7 +641,7 @@ void TaskBoxPrimitives::onConeRadius1Changed(double v)
 {
     if (auto cone = getObject<PartDesign::Cone>()) {
         cone->Radius1.setValue(v);
-        cone->recomputeFeature();
+        cone->updatePreview();
     }
 }
 
@@ -651,7 +649,7 @@ void TaskBoxPrimitives::onConeRadius2Changed(double v)
 {
     if (auto cone = getObject<PartDesign::Cone>()) {
         cone->Radius2.setValue(v);
-        cone->recomputeFeature();
+        cone->updatePreview();
     }
 }
 
@@ -660,7 +658,7 @@ void TaskBoxPrimitives::onEllipsoidAngle1Changed(double v)
     if (auto ell = getObject<PartDesign::Ellipsoid>()) {
         ui->ellipsoidAngle2->setMinimum(v);  // Angle1 must geometrically be <= than Angle2
         ell->Angle1.setValue(v);
-        ell->recomputeFeature();
+        ell->updatePreview();
     }
 }
 
@@ -669,7 +667,7 @@ void TaskBoxPrimitives::onEllipsoidAngle2Changed(double v)
     if (auto ell = getObject<PartDesign::Ellipsoid>()) {
         ui->ellipsoidAngle1->setMaximum(v);  // Angle1 must geometrically be <= than Angle22
         ell->Angle2.setValue(v);
-        ell->recomputeFeature();
+        ell->updatePreview();
     }
 }
 
@@ -677,7 +675,7 @@ void TaskBoxPrimitives::onEllipsoidAngle3Changed(double v)
 {
     if (auto ell = getObject<PartDesign::Ellipsoid>()) {
         ell->Angle3.setValue(v);
-        ell->recomputeFeature();
+        ell->updatePreview();
     }
 }
 
@@ -685,7 +683,7 @@ void TaskBoxPrimitives::onEllipsoidRadius1Changed(double v)
 {
     if (auto ell = getObject<PartDesign::Ellipsoid>()) {
         ell->Radius1.setValue(v);
-        ell->recomputeFeature();
+        ell->updatePreview();
     }
 }
 
@@ -693,7 +691,7 @@ void TaskBoxPrimitives::onEllipsoidRadius2Changed(double v)
 {
     if (auto ell = getObject<PartDesign::Ellipsoid>()) {
         ell->Radius2.setValue(v);
-        ell->recomputeFeature();
+        ell->updatePreview();
     }
 }
 
@@ -701,7 +699,7 @@ void TaskBoxPrimitives::onEllipsoidRadius3Changed(double v)
 {
     if (auto ell = getObject<PartDesign::Ellipsoid>()) {
         ell->Radius3.setValue(v);
-        ell->recomputeFeature();
+        ell->updatePreview();
     }
 }
 
@@ -710,7 +708,7 @@ void TaskBoxPrimitives::onTorusAngle1Changed(double v)
     if (auto tor = getObject<PartDesign::Torus>()) {
         ui->torusAngle2->setMinimum(v);  // Angle1 must geometrically be <= than Angle2
         tor->Angle1.setValue(v);
-        tor->recomputeFeature();
+        tor->updatePreview();
     }
 }
 
@@ -719,7 +717,7 @@ void TaskBoxPrimitives::onTorusAngle2Changed(double v)
     if (auto tor = getObject<PartDesign::Torus>()) {
         ui->torusAngle1->setMaximum(v);  // Angle1 must geometrically be <= than Angle2
         tor->Angle2.setValue(v);
-        tor->recomputeFeature();
+        tor->updatePreview();
     }
 }
 
@@ -727,7 +725,7 @@ void TaskBoxPrimitives::onTorusAngle3Changed(double v)
 {
     if (auto tor = getObject<PartDesign::Torus>()) {
         tor->Angle3.setValue(v);
-        tor->recomputeFeature();
+        tor->updatePreview();
     }
 }
 
@@ -739,7 +737,7 @@ void TaskBoxPrimitives::onTorusRadius1Changed(double v)
         // https://forum.freecad.org/viewtopic.php?f=3&t=44467
         ui->torusRadius2->setMaximum(v);
         tor->Radius1.setValue(v);
-        tor->recomputeFeature();
+        tor->updatePreview();
     }
 }
 
@@ -748,7 +746,7 @@ void TaskBoxPrimitives::onTorusRadius2Changed(double v)
     if (auto tor = getObject<PartDesign::Torus>()) {
         ui->torusRadius1->setMinimum(v);
         tor->Radius2.setValue(v);
-        tor->recomputeFeature();
+        tor->updatePreview();
     }
 }
 
@@ -756,7 +754,7 @@ void TaskBoxPrimitives::onPrismCircumradiusChanged(double v)
 {
     if (auto prim = getObject<PartDesign::Prism>()) {
         prim->Circumradius.setValue(v);
-        prim->recomputeFeature();
+        prim->updatePreview();
     }
 }
 
@@ -764,7 +762,7 @@ void TaskBoxPrimitives::onPrismHeightChanged(double v)
 {
     if (auto prim = getObject<PartDesign::Prism>()) {
         prim->Height.setValue(v);
-        prim->recomputeFeature();
+        prim->updatePreview();
     }
 }
 
@@ -785,7 +783,7 @@ void TaskBoxPrimitives::onPrismXSkewChanged(double v)
             }
             ui->prismXSkew->setValue(prim->FirstAngle.getQuantityValue());
         }
-        prim->recomputeFeature();
+        prim->updatePreview();
     }
 }
 
@@ -806,7 +804,7 @@ void TaskBoxPrimitives::onPrismYSkewChanged(double v)
             }
             ui->prismYSkew->setValue(prim->SecondAngle.getQuantityValue());
         }
-        prim->recomputeFeature();
+        prim->updatePreview();
     }
 }
 
@@ -814,7 +812,7 @@ void TaskBoxPrimitives::onPrismPolygonChanged(int v)
 {
     if (auto prim = getObject<PartDesign::Prism>()) {
         prim->Polygon.setValue(v);
-        prim->recomputeFeature();
+        prim->updatePreview();
     }
 }
 
@@ -823,7 +821,7 @@ void TaskBoxPrimitives::onWedgeX2minChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeX2max->setMinimum(v);  // wedgeX2min must be <= than wedgeX2max
         wedge->X2min.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -832,7 +830,7 @@ void TaskBoxPrimitives::onWedgeX2maxChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeX2min->setMaximum(v);  // wedgeX2min must be <= than wedgeX2max
         wedge->X2max.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -841,7 +839,7 @@ void TaskBoxPrimitives::onWedgeXminChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeXmax->setMinimum(v);
         wedge->Xmin.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -850,7 +848,7 @@ void TaskBoxPrimitives::onWedgeXmaxChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeXmin->setMaximum(v);  // must be < than wedgeXmax
         wedge->Xmax.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -859,7 +857,7 @@ void TaskBoxPrimitives::onWedgeYminChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeYmax->setMinimum(v);  // must be > than wedgeYmin
         wedge->Ymin.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -868,7 +866,7 @@ void TaskBoxPrimitives::onWedgeYmaxChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeYmin->setMaximum(v);  // must be < than wedgeYmax
         wedge->Ymax.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -877,7 +875,7 @@ void TaskBoxPrimitives::onWedgeZ2minChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeZ2max->setMinimum(v);  // must be >= than wedgeZ2min
         wedge->Z2min.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -886,7 +884,7 @@ void TaskBoxPrimitives::onWedgeZ2maxChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeZ2min->setMaximum(v);  // must be <= than wedgeZ2max
         wedge->Z2max.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -895,7 +893,7 @@ void TaskBoxPrimitives::onWedgeZminChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeZmax->setMinimum(v);  // must be > than wedgeZmin
         wedge->Zmin.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -904,7 +902,7 @@ void TaskBoxPrimitives::onWedgeZmaxChanged(double v)
     if (auto wedge = getObject<PartDesign::Wedge>()) {
         ui->wedgeZmin->setMaximum(v);  // must be < than wedgeZmax
         wedge->Zmax.setValue(v);
-        wedge->recomputeFeature();
+        wedge->updatePreview();
     }
 }
 
@@ -1097,7 +1095,6 @@ bool TaskBoxPrimitives::setPrimitive(App::DocumentObject* obj)
         // class or when starting to edit a primitive.
         Gui::Command::runCommand(Gui::Command::Doc, cmd.c_str());
         TaskFeatureAddSubParameters::apply();
-        Gui::Command::runCommand(Gui::Command::Doc, "App.ActiveDocument.recompute()");
     }
     catch (const Base::PyException& e) {
         QMessageBox::warning(
@@ -1219,17 +1216,20 @@ bool TaskDlgPrimitiveParameters::accept()
     if (!primitiveOK) {
         return primitiveOK;
     }
-    Gui::Command::doCommand(Gui::Command::Doc, "App.ActiveDocument.recompute()");
-    Gui::Command::doCommand(Gui::Command::Gui, "Gui.activeDocument().resetEdit()");
+    auto* feature = vp_prm->getObject();
+    Gui::cmdAppDocument(feature->getDocument(), "recompute()");
+    if (!feature->isValid()) {
+        return false;
+    }
+    Gui::cmdGuiDocument(feature, "resetEdit()");
+    feature->getDocument()->commitTransaction();
 
     return true;
 }
 
 bool TaskDlgPrimitiveParameters::reject()
 {
-    // roll back the done things
-    // Gui::Command::abortCommand();
-    vp_prm->getDocument()->abortCommand();
+    preview->abortPreview();
     Gui::Command::doCommand(Gui::Command::Gui, "Gui.activeDocument().resetEdit()");
 
     return true;

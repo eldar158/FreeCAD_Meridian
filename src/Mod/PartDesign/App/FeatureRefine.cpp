@@ -72,7 +72,7 @@ FeatureRefine::FeatureRefine()
 
 bool FeatureRefine::onlyHaveRefined()
 {
-    if (!Refine.isTouched()) {
+    if (isBuildingPreview() || !Refine.isTouched()) {
         return false;
     }
     if (rawShape.isNull()) {

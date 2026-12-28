@@ -1073,12 +1073,15 @@ void TaskExtrudeParameters::setDirectionMode(int index)
         return;
     }
 
+    const bool custom = index == DirectionModes::Custom;
+    if (extrude->UseCustomVector.getValue() != custom) {
+        extrude->UseCustomVector.setValue(custom);
+    }
     switch (index) {
 
         case DirectionModes::Normal:
             ui->groupBoxDirection->hide();
 
-            extrude->UseCustomVector.setValue(false);
             ui->XDirectionEdit->setEnabled(false);
             ui->YDirectionEdit->setEnabled(false);
             ui->ZDirectionEdit->setEnabled(false);
@@ -1094,7 +1097,6 @@ void TaskExtrudeParameters::setDirectionMode(int index)
         case DirectionModes::Custom:
             ui->groupBoxDirection->show();
 
-            extrude->UseCustomVector.setValue(true);
             ui->XDirectionEdit->setEnabled(true);
             ui->YDirectionEdit->setEnabled(true);
             ui->ZDirectionEdit->setEnabled(true);
@@ -1108,7 +1110,6 @@ void TaskExtrudeParameters::setDirectionMode(int index)
 
             updateDirectionEdits();
 
-            extrude->UseCustomVector.setValue(false);
             ui->XDirectionEdit->setEnabled(false);
             ui->YDirectionEdit->setEnabled(false);
             ui->ZDirectionEdit->setEnabled(false);

@@ -502,18 +502,31 @@ void DressUp::getAddSubShape(Part::TopoShape& addShape, Part::TopoShape& subShap
     }
 }
 
+void DressUp::setDressUpResult(const TopoShape& result)
+{
+    if (isBuildingPreview()) {
+        previewFaces(result);
+    }
+    else {
+        Shape.setValue(result);
+    }
+}
+
 void DressUp::updatePreviewShape()
 {
-    auto shape = Shape.getShape();
+    previewFaces(Shape.getShape());
+}
+
+void DressUp::previewFaces(TopoShape shape)
+{
     auto baseFeature = freecad_cast<Feature*>(BaseFeature.getValue());
 
     if (!baseFeature || baseFeature->Shape.getShape().isNull()) {
-        PreviewShape.setValue(Shape.getShape());
+        PreviewShape.setValue(shape);
         return;
     }
 
-    std::vector<int> faces, edges, vertices;
-    getGeneratedShapes(faces, edges, vertices);
+    auto faces = generatedFaces(shape);
 
     if (faces.empty()) {
         PreviewShape.setValue(TopoDS_Shape());

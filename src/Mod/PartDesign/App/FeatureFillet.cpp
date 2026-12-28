@@ -134,6 +134,11 @@ App::DocumentObjectExecReturn* Fillet::execute()
             );
         }
 
+        if (isBuildingPreview()) {
+            previewFaces(shape);
+            return StdReturn;
+        }
+
         // store shape before refinement
         this->rawShape = shape;
         shape = refineShapeIfActive(shape);

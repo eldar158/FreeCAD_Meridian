@@ -493,7 +493,7 @@ void TaskDressUpParameters::updateFeature(
 
     setupTransaction();
     pcDressUp->Base.setValue(pcDressUp->Base.getValue(), refs);
-    pcDressUp->recomputeFeature();
+    pcDressUp->updatePreview();
     if (selectionMode == refSel) {
         DressUpView->highlightReferences(true);
     }
@@ -802,7 +802,7 @@ TaskDlgDressUpParameters::TaskDlgDressUpParameters(ViewProviderDressUp* DressUpV
     }
     if (changed) {
         pcDressUp->Base.setValue(base, newSubList);
-        pcDressUp->recomputeFeature(false);
+        pcDressUp->updatePreview();
     }
 }
 

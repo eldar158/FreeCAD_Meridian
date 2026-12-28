@@ -62,6 +62,7 @@
 #include <Mod/Part/App/DatumFeature.h>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PartFeature.h>
+#include <Mod/Part/App/PreviewExtension.h>
 #include <Mod/Part/Gui/AttacherTexts.h>
 #include <Mod/Part/Gui/TaskAttacher.h>
 
@@ -836,7 +837,14 @@ void TaskAttacher::onCheckFlip(bool on)
     Part::AttachExtension* pcAttach
         = ViewProvider->getObject()->getExtensionByType<Part::AttachExtension>();
     pcAttach->MapReversed.setValue(on);
-    ViewProvider->getObject()->recomputeFeature();
+    auto* object = ViewProvider->getObject();
+    if (auto* preview = object->getExtensionByType<Part::PreviewExtension>(true)) {
+        pcAttach->positionBySupport();
+        preview->updatePreview();
+    }
+    else {
+        object->recomputeFeature();
+    }
 
     Q_EMIT placementUpdated();
 }

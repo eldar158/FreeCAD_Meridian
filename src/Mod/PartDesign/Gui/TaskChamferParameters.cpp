@@ -191,7 +191,7 @@ void TaskChamferParameters::onCheckBoxUseAllEdgesToggled(bool checked)
         ui->buttonRefSel->setEnabled(!checked);
         ui->listWidgetReferences->setEnabled(!checked);
         chamfer->UseAllEdges.setValue(checked);
-        chamfer->recomputeFeature();
+        chamfer->updatePreview();
     }
 }
 
@@ -219,7 +219,7 @@ void TaskChamferParameters::onTypeChanged(int index)
         chamfer->ChamferType.setValue(index);
         ui->stackedWidget->setCurrentIndex(index);
         ui->flipDirection->setEnabled(index != 0);  // Enable if type is not "Equal distance"
-        chamfer->recomputeFeature();
+        chamfer->updatePreview();
         // hide the chamfer if there was a computation error
         hideOnError();
     }
@@ -231,7 +231,7 @@ void TaskChamferParameters::onSizeChanged(double len)
         setSelectionMode(none);
         setupTransaction();
         chamfer->Size.setValue(len);
-        chamfer->recomputeFeature();
+        chamfer->updatePreview();
         // hide the chamfer if there was a computation error
         hideOnError();
     }
@@ -243,7 +243,7 @@ void TaskChamferParameters::onSize2Changed(double len)
         setSelectionMode(none);
         setupTransaction();
         chamfer->Size2.setValue(len);
-        chamfer->recomputeFeature();
+        chamfer->updatePreview();
         // hide the chamfer if there was a computation error
         hideOnError();
     }
@@ -255,7 +255,7 @@ void TaskChamferParameters::onAngleChanged(double angle)
         setSelectionMode(none);
         setupTransaction();
         chamfer->Angle.setValue(angle);
-        chamfer->recomputeFeature();
+        chamfer->updatePreview();
         // hide the chamfer if there was a computation error
         hideOnError();
     }
@@ -267,7 +267,7 @@ void TaskChamferParameters::onFlipDirection(bool flip)
         setSelectionMode(none);
         setupTransaction();
         chamfer->FlipDirection.setValue(flip);
-        chamfer->recomputeFeature();
+        chamfer->updatePreview();
         // hide the chamfer if there was a computation error
         hideOnError();
 
@@ -357,7 +357,7 @@ void TaskChamferParameters::setupGizmos(ViewProviderDressUp* vp)
     secondDistanceGizmo = new Gui::LinearGizmo(ui->chamferSize);
     angleGizmo = new Gui::RotationGizmo(ui->chamferAngle);
 
-    connect(ui->chamferType, qOverload<int>(&QComboBox::currentIndexChanged), [this](int index) {
+    const auto updateGizmos = [this](int index) {
         auto type = static_cast<Part::ChamferType>(index);
 
         switch (type) {
@@ -379,13 +379,14 @@ void TaskChamferParameters::setupGizmos(ViewProviderDressUp* vp)
                 secondDistanceGizmo->setVisibility(false);
                 angleGizmo->setVisibility(true);
         }
-    });
+    };
+    connect(ui->chamferType, qOverload<int>(&QComboBox::currentIndexChanged), this, updateGizmos);
 
     gizmoContainer = GizmoContainer::create({distanceGizmo, secondDistanceGizmo, angleGizmo}, vp);
 
     setGizmoPositions();
 
-    ui->chamferType->currentIndexChanged(ui->chamferType->currentIndex());
+    updateGizmos(ui->chamferType->currentIndex());
     showDraggerHints();
 }
 

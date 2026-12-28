@@ -177,7 +177,7 @@ PartDesign::Thickness* TaskThicknessParameters::onBeforeChange()
 
 void TaskThicknessParameters::onAfterChange(PartDesign::Thickness* obj)
 {
-    obj->recomputeFeature();
+    obj->updatePreview();
     // hide the thickness if there was a computation error
     hideOnError();
 }

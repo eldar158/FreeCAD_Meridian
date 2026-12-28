@@ -22,6 +22,9 @@
  ***************************************************************************/
 
 #include "PreviewUpdateScheduler.h"
+#include "ViewProviderPreviewExtension.h"
+#include <Gui/Application.h>
+#include <Gui/ViewProvider.h>
 
 #include <Base/Console.h>
 #include <Base/Exception.h>
@@ -61,6 +64,13 @@ void QtPreviewUpdateScheduler::flush()
     // use std::exchange to prevent race conditions on updates that could occur during a flush
     for (auto objects = std::exchange(this->toBeUpdated, {}); auto& object : objects) {
         if (object.expired()) {
+            continue;
+        }
+
+        // OK and Cancel can close the panel before a queued update arrives.
+        auto* view = Gui::Application::Instance->getViewProvider(object.get<App::DocumentObject>());
+        auto* overlay = view ? view->getExtensionByType<ViewProviderPreviewExtension>(true) : nullptr;
+        if (!overlay || !overlay->isPreviewEnabled()) {
             continue;
         }
 

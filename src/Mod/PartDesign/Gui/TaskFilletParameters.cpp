@@ -137,7 +137,7 @@ void TaskFilletParameters::onCheckBoxUseAllEdgesToggled(bool checked)
         ui->buttonRefSel->setEnabled(!checked);
         ui->listWidgetReferences->setEnabled(!checked);
         fillet->UseAllEdges.setValue(checked);
-        fillet->recomputeFeature();
+        fillet->updatePreview();
     }
 }
 
@@ -164,7 +164,7 @@ void TaskFilletParameters::onLengthChanged(double len)
         setSelectionMode(none);
         setupTransaction();
         fillet->Radius.setValue(len);
-        fillet->recomputeFeature();
+        fillet->updatePreview();
         // hide the fillet if there was a computation error
         hideOnError();
     }

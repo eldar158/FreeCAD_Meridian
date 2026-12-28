@@ -502,12 +502,16 @@ App::DocumentObjectExecReturn* Pipe::execute()
             }
         }
 
-        AddSubShape.setValue(result.makeElementCompound(
+        auto& tool = isBuildingPreview() ? PreviewShape : AddSubShape;
+        tool.setValue(result.makeElementCompound(
             shapes,
             nullptr,
             Part::TopoShape::SingleShapeCompoundCreationPolicy::returnShape
         ));
 
+        if (isBuildingPreview()) {
+            return StdReturn;
+        }
         if (shapes.size() > 1) {
             result.makeElementFuse(shapes);
         }

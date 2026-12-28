@@ -76,7 +76,16 @@ App::DocumentObjectExecReturn* FeaturePrimitive::execute(const TopoDS_Shape& pri
     }
 
     try {
-        // transform the primitive in the correct coordinance
+        if (isBuildingPreview()) {
+            // Run attachment extensions without touching the final Part shape.
+            if (auto* error = App::GeoFeature::execute()) {
+                return error;
+            }
+            PreviewShape.setValue(primitive);
+            return StdReturn;
+        }
+
+        // Transform the primitive into the correct coordinates.
         FeatureAddSub::execute();
 
         // if we have no base we just add the standard primitive shape

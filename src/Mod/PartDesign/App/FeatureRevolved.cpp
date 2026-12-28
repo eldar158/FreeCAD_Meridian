@@ -523,6 +523,10 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved)
     if (revolved.isNull()) {
         throw Base::RuntimeError(QT_TRANSLATE_NOOP("Exception", "Could not revolve the sketch!"));
     }
+    if (isBuildingPreview()) {
+        PreviewShape.setValue(revolved);
+        return;
+    }
     // store shape before refinement
     this->rawShape = revolved;
     TopoShape result = refineShapeIfActive(revolved);

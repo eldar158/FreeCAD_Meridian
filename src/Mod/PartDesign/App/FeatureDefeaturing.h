@@ -37,6 +37,7 @@ public:
     App::DocumentObjectExecReturn* execute() override;
     short mustExecute() const override;
     void updatePreviewShape() override;
+    void previewDifference(TopoShape resultShape);
 
     const char* getViewProviderName() const override
     {

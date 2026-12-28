@@ -45,6 +45,7 @@
 #include <App/FeaturePythonPyImp.h>
 #include <App/GeoFeatureGroupExtension.h>
 #include <Base/Console.h>
+#include <Base/Tools.h>
 
 #include "Feature.h"
 #include "FeaturePy.h"
@@ -133,6 +134,9 @@ Feature::Feature()
 
 App::DocumentObjectExecReturn* Feature::recompute()
 {
+    if (isBuildingPreview()) {
+        return Part::Feature::recompute();
+    }
     setMaterialToBodyMaterial();
 
     if (Suppressed.getValue()) {
@@ -145,8 +149,36 @@ App::DocumentObjectExecReturn* Feature::recompute()
     return Part::Feature::recompute();
 }
 
+void Feature::setPreviewMode(bool enabled)
+{
+    PreviewShape.setStatus(App::Property::User1, enabled);
+    invalidatePreview();
+}
+
+bool Feature::isPreviewMode() const
+{
+    return PreviewShape.testStatus(App::Property::User1);
+}
+
+bool Feature::isBuildingPreview() const
+{
+    return PreviewShape.testStatus(App::Property::User2);
+}
+
 App::DocumentObjectExecReturn* Feature::recomputePreview()
 {
+    if (isPreviewMode()) {
+        // Reuse the cancellable single-feature worker. Queued redraws can arrive while it runs.
+        if (!getDocument()->testStatus(App::Document::Recomputing) && !isBuildingPreview()) {
+            Base::ObjectStatusLocker<App::Property::Status, App::Property> guard(
+                App::Property::User2, &PreviewShape
+            );
+            if (!recomputeFeature()) {
+                PreviewShape.setValue(TopoDS_Shape());
+            }
+        }
+        return StdReturn;
+    }
     updatePreviewShape();
 
     return StdReturn;
@@ -561,6 +593,19 @@ Part::TopoShape Feature::getTopoShapeInLocalCoordinates(const App::DocumentObjec
     return shape;
 }
 
+std::vector<int> Feature::generatedFaces(const TopoShape& shape)
+{
+    std::vector<int> faces;
+    const int count = shape.countSubShapes(TopAbs_FACE);
+    for (int i = 1; i <= count; ++i) {
+        auto mapped = shape.getMappedName(Data::IndexedName::fromConst("Face", i));
+        if (shape.isElementGenerated(mapped)) {
+            faces.push_back(i);
+        }
+    }
+    return faces;
+}
+
 void Feature::getGeneratedShapes(
     std::vector<int>& faces,
     std::vector<int>& edges,
@@ -583,18 +628,11 @@ void Feature::getGeneratedShapes(
     std::set<int> edgeSet;
     std::set<int> vertexSet;
 
-    int count = shape.countSubShapes(TopAbs_FACE);
-
-    for (int faceId = 1; faceId <= count; ++faceId) {
-        if (Data::MappedName mapped = shape.getMappedName(Data::IndexedName::fromConst("Face", faceId));
-            shape.isElementGenerated(mapped)) {
-            faces.push_back(faceId);
-
-            Part::TopoShape face = shape.getSubTopoShape(TopAbs_FACE, faceId);
-
-            addAllSubShapesToSet(shape, face, TopAbs_EDGE, edgeSet);
-            addAllSubShapesToSet(shape, face, TopAbs_VERTEX, vertexSet);
-        }
+    for (int faceId : generatedFaces(shape)) {
+        faces.push_back(faceId);
+        Part::TopoShape face = shape.getSubTopoShape(TopAbs_FACE, faceId);
+        addAllSubShapesToSet(shape, face, TopAbs_EDGE, edgeSet);
+        addAllSubShapesToSet(shape, face, TopAbs_VERTEX, vertexSet);
     }
 
     std::ranges::copy(edgeSet, std::back_inserter(edges));

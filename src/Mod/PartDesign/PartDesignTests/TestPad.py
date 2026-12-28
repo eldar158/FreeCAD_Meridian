@@ -33,6 +33,31 @@ class TestPad(unittest.TestCase):
     def setUp(self):
         self.Doc = FreeCAD.newDocument("PartDesignTestPad")
 
+    @unittest.skipUnless(FreeCAD.GuiUp, "Requires the Part Design task panel")
+    def testPadPreviewDefersShape(self):
+        import FreeCADGui as Gui
+
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        sketch = body.newObject("Sketcher::SketchObject", "Sketch")
+        sketch.addGeometry(Part.Circle(Base.Vector(), Base.Vector(0, 0, 1), 2))
+        self.Doc.recompute()
+        Gui.activeDocument().activeView().setActiveObject("pdbody", body)
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(sketch)
+        Gui.runCommand("PartDesign_Pad")
+        try:
+            pad = body.Tip
+            self.assertTrue(pad.Shape.isNull())
+            self.assertFalse(pad.PreviewShape.isNull())
+            pad.Length = 17
+            pad.updatePreview()
+            self.assertAlmostEqual(pad.PreviewShape.BoundBox.ZLength, 17)
+            self.assertTrue(pad.Shape.isNull())
+            self.assertTrue(body.Shape.isNull())
+        finally:
+            Gui.Control.activeTaskDialog().reject()
+        self.assertIsNone(self.Doc.getObject("Pad"))
+
     def testBoxCase(self):
         self.PadSketch = self.Doc.addObject("Sketcher::SketchObject", "SketchPad")
         TestSketcherApp.CreateSlotPlateSet(self.PadSketch)
