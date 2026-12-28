@@ -22,13 +22,15 @@ The installed Windows build was linked incrementally and still reports the origi
 
 ## Matching the installed OCCT 8.0.1 kernel
 
-The Windows build uses OCCT 8.0.1 with a customized TKFillet library. The [combined patch](occt-8.0.1/tkfillet.patch) includes the adapted code and regression tests for that version. Apply it once to a clean checkout from the FreeCAD repository root in Git Bash or a POSIX shell.
+The Windows build uses OCCT 8.0.1 with private TKFillet and TKShHealing libraries. The [TKFillet patch](occt-8.0.1/tkfillet.patch) contains the local chamfer and fillet changes. The [TKShHealing patch](occt-8.0.1/tkshhealing-1705.patch) backports [OCCT #1705](https://github.com/Open-Cascade-SAS/OCCT/pull/1705) for mirrored conical faces in UnifySameDomain. Apply both once to a clean checkout from the FreeCAD repository root in Git Bash or a POSIX shell.
 
 ```sh
 git clone --branch V8_0_1 --single-branch https://github.com/Open-Cascade-SAS/OCCT.git ../OCCT-meridian
 git -C ../OCCT-meridian rev-parse HEAD
 git -C ../OCCT-meridian apply --check "$PWD/contrib/meridian/occt-8.0.1/tkfillet.patch"
 git -C ../OCCT-meridian apply "$PWD/contrib/meridian/occt-8.0.1/tkfillet.patch"
+git -C ../OCCT-meridian apply --check "$PWD/contrib/meridian/occt-8.0.1/tkshhealing-1705.patch"
+git -C ../OCCT-meridian apply "$PWD/contrib/meridian/occt-8.0.1/tkshhealing-1705.patch"
 ```
 
 The expected base is `b8f597c677811d1f9f4d8a97f5ae2825c0353a42`. Build and install OCCT in its own prefix. Follow the [FreeCAD build instructions](../../README.md) with `OpenCASCADE_DIR` pointing to the installed OCCT CMake configuration. Use the same libraries at runtime. Rebuild the FreeCAD modules together because the progress indicator layout changed.
