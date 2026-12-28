@@ -1,6 +1,6 @@
 # FreeCAD Meridian
 
-This is a personal source backup of a customized [FreeCAD](https://github.com/FreeCAD/FreeCAD) build. The `main` branch follows Meridian releases independently of upstream. See the [Meridian build notes](contrib/meridian/README.md) for the FreeCAD changes, matching OCCT 8.0.1 patch and build instructions.
+This is a personal build of [FreeCAD](https://github.com/FreeCAD/FreeCAD) with [OCCT Meridian](https://github.com/eldar158/OCCT_Meridian). The [Linux build guide](contrib/meridian/README.md) explains how to build and run the matching versions with Pixi.
 
 ---
 
